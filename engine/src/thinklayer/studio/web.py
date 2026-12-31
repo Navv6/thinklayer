@@ -1,6 +1,7 @@
 """Studio 웹 서버. 이 컴퓨터(loopback)에서만 열고, 시작할 때 출력한 접속 링크로 연 브라우저만 받는다."""
 
 import json
+import mimetypes
 import os
 import re
 import secrets
@@ -25,6 +26,9 @@ STATUS = {"NOT_FOUND": 404, "INVALID": 422, "CONFLICT": 409, "FORBIDDEN": 403, "
 LOCAL = ("127.0.0.1", "localhost", "[::1]")
 CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 MAX_BODY = 50_000_000
+# Windows는 레지스트리에서 파일 형식을 읽어 .js가 text/plain이 될 수 있다. 그러면 브라우저가 화면을 실행하지 않는다
+for _type, _ext in (("text/javascript", ".js"), ("text/css", ".css"), ("image/svg+xml", ".svg"), ("font/woff2", ".woff2")):
+    mimetypes.add_type(_type, _ext)
 
 
 class Guard:

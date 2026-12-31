@@ -4,7 +4,7 @@
 
 ## 1. 연결
 
-1. [엔진 안내](../../engine/README.md)의 설치를 마친다.
+1. [엔진 안내](../../engine/README.md)의 설치를 마친다. Windows는 [Windows 설치](06-WINDOWS.md)를 따른다.
 2. Orca에서 **Settings → MCP servers → Custom server**에 `thinklayer mcp`를 붙여 넣는다. 버전에 따라 **Skills & MCP** 안에 있다.
 3. **Edit details**에서 환경 변수를 넣는다. `THINKLAYER_ACTOR`는 넣지 않는다.
    - `THINKLAYER_AGENT_URL`: `thinklayer db agent-login`이 출력한 값

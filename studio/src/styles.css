@@ -10,6 +10,7 @@
 body { margin: 0; background: var(--bg); color: var(--ink); word-break: keep-all; overflow-wrap: anywhere }
 h1, h2, h3, p, dl, dd, ul, ol { margin: 0; padding: 0 } ul, ol { list-style: none }
 h1 { font-size: 26px; line-height: 1.25; letter-spacing: -.02em } h2 { font-size: 17px; line-height: 1.35 } h3 { font-size: 15px }
+h1, h2, h3 { text-wrap: balance } p { text-wrap: pretty }
 a { color: inherit } small { font-size: 13px; color: var(--mute); font-weight: 400 }
 button, input, select, textarea { font: inherit; color: inherit }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
@@ -43,6 +44,8 @@ main { display: grid; gap: 16px; outline: none } main > .head { margin-bottom: 4
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 44px; padding: 0 16px; border-radius: 8px; border: 1px solid #3a414b; background: var(--raise); font-weight: 600; text-decoration: none; cursor: pointer; white-space: nowrap }
 .btn:hover { border-color: var(--field) } .btn.primary { background: var(--accent); border-color: var(--accent); color: #10140a } .btn.primary:hover { background: #b5ee55 } .btn.small { min-height: 36px; padding: 0 12px; font-size: 14px } .btn.danger { color: var(--bad) }
+/* 아이콘은 글자보다 가벼워 보여 아이콘 쪽 여백을 2px 줄인다 */
+.btn:has(> svg:first-child) { padding-inline-start: 14px } .btn.small:has(> svg:first-child) { padding-inline-start: 10px }
 .btn:disabled { opacity: .5; cursor: default } .icon { width: 44px; height: 44px; display: inline-grid; place-items: center; background: none; border: 0; border-radius: 8px; cursor: pointer; color: var(--sub); flex: none } .icon:hover { background: var(--raise) }
 .link { background: none; border: 0; padding: 4px 0; min-height: 28px; color: var(--accent); cursor: pointer; text-align: left; font-size: 14px; text-decoration: none }
 .timer { display: flex; align-items: center; gap: 9px; border: 1px solid #4c6a1c; background: #1a220e; border-radius: 8px; padding-left: 12px; height: 44px } .timer .who { max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--sub); font-size: 14px } .timer .dot { width: 8px; height: 8px; border-radius: 9px; background: var(--accent) }
@@ -88,7 +91,7 @@ details summary { cursor: pointer; color: var(--sub); font-size: 14px; min-heigh
 /* .panel의 여백보다 우선한다 */
 .panel.stats, .panel.list { padding: 0 }
 .c4 .delta { grid-template-columns: max-content 1fr }
-@media (max-width: 1100px) { .home > .stack { display: contents } .home > .stack > * { grid-column: 1 / -1 } .home .urgent { order: -1 } .c8, .c4, .c6 { grid-column: 1 / -1 } .week { grid-template-columns: 1fr } .week > section { min-height: 0 } }
+@media (max-width: 1100px) { .c8, .c4, .c6 { grid-column: 1 / -1 } .week { grid-template-columns: 1fr } .week > section { min-height: 0 } }
 @media (max-width: 800px) {
   .shell { grid-template-columns: minmax(0, 1fr) } aside { display: none } .body { padding-bottom: calc(90px + env(safe-area-inset-bottom)) }
   .bottom { position: fixed; inset: auto 0 0; z-index: 10; display: grid; grid-template-columns: repeat(5, 1fr); background: var(--panel); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom) } .bottom a { position: relative; display: grid; justify-items: center; align-content: center; gap: 3px; height: 62px; font-size: 13px; text-decoration: none; color: var(--mute) } .bottom a.active { color: var(--accent) } .bottom em { position: absolute; top: 5px; left: 54% }
@@ -99,4 +102,12 @@ details summary { cursor: pointer; color: var(--sub); font-size: 14px; min-heigh
   dialog { width: 100vw; max-width: 100vw; height: 100dvh; max-height: 100dvh; margin: 0; border: 0; border-radius: 0 } .delta { grid-template-columns: max-content 1fr }
 }
 @media (max-width: 480px) { .fields { grid-template-columns: minmax(0, 1fr) } .stats { grid-template-columns: 1fr 1fr } .stats > div { padding: 14px } .stats > div:last-child:nth-child(odd) { grid-column: 1 / -1 } .stats strong { font-size: 21px } .stats .spark { display: none } }
-@media (prefers-reduced-motion: no-preference) { .btn, aside nav a { transition: background .12s, border-color .12s } }
+/* iPhone은 16px보다 작은 입력칸을 누르면 화면을 확대한다 */
+@media (pointer: coarse) { input, select, textarea { font-size: 16px } }
+/* 고정된 머리글과 하단 메뉴 아래로 포커스가 숨지 않게 한다 */
+html:has(.runhead) { scroll-padding-block-start: 160px }
+@media (max-width: 800px) { html, html:has(.runhead) { scroll-padding-block: 12px 80px } }
+@media (prefers-reduced-motion: no-preference) {
+  .btn { transition: background .12s, border-color .12s, scale .15s ease-out } aside nav a { transition: background .12s }
+  .btn:not(:disabled):active { scale: .96 }
+}

@@ -37,7 +37,7 @@ thinklayer project add ai-docent --name "AI Docent" --kind product
 thinklayer db agent-login       # 에이전트용 접속 정보. 다시 실행하면 이전 비밀번호는 못 쓴다
 ```
 
-Windows PowerShell에서는 `cp` 대신 `Copy-Item`, `export 이름='값'` 대신 `$env:이름='값'`을 쓴다.
+Windows 노트북은 [Windows 설치](../docs/thinklayer/06-WINDOWS.md)의 명령을 그대로 쓴다. 다른 명령을 PowerShell에서 실행할 때는 `cp` 대신 `Copy-Item`, `export 이름='값'` 대신 `$env:이름='값'`을 쓴다.
 
 관리자 접속 정보(`THINKLAYER_DATABASE_URL`)는 사람이 쓰는 터미널에만 둔다. 에이전트가 같은 운영체제 계정으로
 실행되어 이 값을 읽을 수 있으면 승인 규칙을 우회할 수 있다.

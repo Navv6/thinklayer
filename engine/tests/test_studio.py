@@ -560,3 +560,9 @@ def test_internal_change_moves_deadline_and_common_cost_counts(api):
     assert datetime.fromisoformat(detail(api, ref)["run"]["due_at"]) - before == timedelta(days=3)
     api.post("/costs", {"category": "subscription", "basis": "actual", "amount_krw": 30_000, "incurred_on": str(datetime.now(SEOUL).date())})
     assert api.get("/home?period=month")["cost_actual"] == 30_000 and detail(api, ref)["metrics"]["cost_count"] == 0
+
+
+def test_script_type_does_not_depend_on_os_registry(tmp_path):
+    code = ("import mimetypes; mimetypes.add_type('text/plain', '.js'); import thinklayer.studio.web;"
+            "assert mimetypes.guess_type('a.js')[0] == 'text/javascript'")
+    subprocess.run([sys.executable, "-c", code], check=True)

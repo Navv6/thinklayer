@@ -231,3 +231,33 @@ test('실험을 끄면 진행할 수 없고 기록은 읽을 수 있다', async 
   await tab(page, '대화')
   await expect(page.getByLabel('메시지')).toHaveCount(0)
 })
+
+test('휴대폰에서 읽는 순서, 입력칸 크기, 가려짐을 확인한다', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: 'test-results/login.json' })
+  await page.goto('/?show=demo')
+  await expect(page.getByRole('heading', { name: /결정할 일/ })).toBeVisible()
+  const heads = await page.locator('.panel h2').evaluateAll((els) => els.map((e) => ({ text: e.textContent!, top: e.getBoundingClientRect().top })).filter((h) => /결정할 일|진행 중인|오늘 일정/.test(h.text)))
+  expect(heads.map((h) => h.text.replace(/ \d+$/, ''))).toEqual(['결정할 일', '진행 중인 프로젝트', '오늘 일정'])
+  expect(heads.map((h) => h.top)).toEqual(heads.map((h) => h.top).sort((a, b) => a - b))
+  await page.goto('/projects/new')
+  const sizes = await page.locator('input:visible, textarea:visible').evaluateAll((els) => els.map((e) => parseFloat(getComputedStyle(e).fontSize)))
+  expect(Math.min(...sizes)).toBeGreaterThanOrEqual(16)
+  await page.goto('/settings')
+  const last = page.getByRole('button', { name: '백업에서 복원' })
+  await last.focus()
+  await last.evaluate((e) => e.scrollIntoView({ block: 'nearest' }))
+  const box = (await last.boundingBox())!
+  expect(box.y + box.height).toBeLessThanOrEqual((await page.locator('.bottom').boundingBox())!.y)
+  await page.close()
+})
+
+test('고정된 머리글이 포커스를 가리지 않는다', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 500 })
+  const demo = (await call(page.request, 'GET', '/projects?show=demo')).find((r: { label: string; project_title: string }) => r.project_title.includes('성적서'))
+  await page.goto(`/projects/${demo.project_id}?run=${demo.id}&tab=requirements`)
+  const target = page.getByText('공통 양식 3종 유지')
+  await page.evaluate(() => scrollTo(0, 9999))
+  await target.evaluate((e) => e.scrollIntoView({ block: 'nearest' }))
+  const head = (await page.locator('.runhead').boundingBox())!
+  expect((await target.boundingBox())!.y).toBeGreaterThanOrEqual(head.y + head.height)
+})

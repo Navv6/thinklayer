@@ -53,7 +53,24 @@
 
 출처: [1] [NN/g 대시보드](https://www.nngroup.com/articles/dashboards-preattentive/) · [2] [Harvest](https://www.getharvest.com/time-tracking/time-tracking-app-for-project-budgets) · [3] [Toggl](https://toggl.com/use-cases/project-time-tracking) · [4] [Linear Priority inbox](https://linear.app/changelog/2026-09-03-priority-inbox) · [5] [UX Collective](https://uxdesign.cc/human-in-the-loop-ai-needs-more-than-an-approve-button-682a1b9e45d3) · [6] [Linear 디자인 개편](https://linear.app/now/behind-the-latest-design-refresh) · [7] [WCAG 2.2](https://www.w3.org/WAI/WCAG22/Understanding/target-size-minimum.html)
 
-작업 환경의 네트워크 제한으로 원문은 열지 못하고 검색 결과의 요약만 확인했다. 제품 화면을 직접 써 보고 비교한 것이 아니다.
+[1]~[7]은 작업 환경의 네트워크 제한으로 원문은 열지 못하고 검색 결과의 요약만 확인했다. 제품 화면을 직접 써 보고 비교한 것이 아니다.
+
+### 화면을 고칠 때 지킬 기준
+
+사용자가 고른 [Jakub Krehel의 디자인 스킬](https://github.com/jakubkrehel/skills)(MIT)의 원문을 읽고 이 화면에 필요한 것만 옮겼다. 함께 받은 글 [Details that make interfaces feel better](https://interfaces.dev/magazine/issues/details-that-make-interfaces-feel-better)는 열지 못했다.
+
+| 요소 | 기준 | 적용 위치 |
+|---|---|---|
+| 읽는 순서 | 보이는 순서와 문서 순서가 같다. CSS `order`로 바꾸지 않는다 | 좁은 화면의 홈은 결정할 일, 프로젝트, 일정 순 |
+| 숫자 | 바뀌거나 비교하는 숫자는 같은 폭(`tabular-nums`) | 타이머, 요약, 표 |
+| 입력칸 | 터치 기기에서 글자 16px 이상. 작으면 iPhone이 화면을 확대한다 | 모든 입력칸 |
+| 고정 영역 | 머리글과 하단 메뉴만큼 스크롤 여백을 둔다 | 프로젝트 상세, 휴대폰 |
+| 긴 글자 | 글자가 든 칸은 줄어들 수 있게(`min-width: 0`), 아이콘은 줄지 않게 | 전체 |
+| 줄바꿈 | 제목은 `balance`, 문단은 `pretty`. 한국어는 단어 중간에서 끊지 않는다 | 제목, 문단 |
+| 아이콘 버튼 | 글자와 함께 있으면 아이콘 쪽 여백을 2px 줄인다. 재생 삼각형만 있는 버튼은 2px 오른쪽으로 옮긴다 | 버튼. 삼각형만 있는 버튼은 아직 없다 |
+| 누름 반응 | 0.96배, 150ms. 움직임 줄이기 설정과 비활성 버튼에서는 쓰지 않는다 | 버튼 |
+| 묶음 | 묶음 사이 간격은 안쪽 간격의 2배 이상. 구분선은 간격으로 부족할 때만 | 새 화면을 만들 때 확인 |
+| 주요 동작 | 한 화면에 강조 버튼 하나 | 상단의 '새 프로젝트'와 화면 안 강조 버튼이 함께 보이는 곳이 있다. 고칠지 정하지 않았다 |
 
 ## 구조 선택
 

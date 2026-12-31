@@ -1,5 +1,5 @@
 import { AlertTriangle, Check, Clock, Pause, Play, RefreshCw, X } from 'lucide-react'
-import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react'
 import { ApiError, send } from './api'
 import { CHANGE, STATUS } from './format'
 
@@ -43,6 +43,9 @@ export function Loaded<T>({ state, children }: { state: { data?: T; error?: ApiE
     </>
   )
 }
+
+const narrow = window.matchMedia('(max-width: 1100px)')
+export const useNarrow = () => useSyncExternalStore((f) => { narrow.addEventListener('change', f); return () => narrow.removeEventListener('change', f) }, () => narrow.matches)
 
 // --- 알림 ---
 
