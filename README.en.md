@@ -58,6 +58,10 @@ agent runs inside its own session.
 State is saved to `.thinklayer/state.json` in your project so you can stop and
 resume.
 
+## Developing ThinkLayer in Orca
+
+The current product is the v0.1 planning skill. The proposed M1–M5 milestones cover validation, handoff, visual review, experience retrieval and supervised runs. Start with the [shared agent instructions](docs/thinklayer/03-ORCA.md) and reproduce the [M1 baseline](docs/thinklayer/04-REVIEW.md). See the [plan](docs/thinklayer/01-PLAN.md) and [technical design](docs/thinklayer/02-DESIGN.md) in Korean.
+
 ## Repository layout
 
 ```

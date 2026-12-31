@@ -51,6 +51,14 @@ v0.1은 **에이전트 스킬** 형태입니다. 사용 중인 코딩 에이전�
 
 상태는 프로젝트의 `.thinklayer/state.json`에 저장되어 중단 후 이어갈 수 있습니다.
 
+## Orca에서 ThinkLayer 개발하기
+
+현재 v0.1 기획 스킬 위에 작업 인계, 변경 이력, 경험 검색을 추가하는 계획입니다. 아래 M1~M5는 개발 순서이며 기존 스킬의 사용법은 위와 같습니다.
+
+1. 저장소 루트에서 [Claude Code·Codex 공통 작업지시서](docs/thinklayer/03-ORCA.md)를 엽니다. 두 에이전트에 각각 구현자와 검토자 역할을 맡깁니다.
+2. [M1 기준선](docs/thinklayer/04-REVIEW.md)을 재현하고 상태 검증과 첫 사례 기록부터 구현합니다.
+3. [기획안](docs/thinklayer/01-PLAN.md)과 [설계안](docs/thinklayer/02-DESIGN.md)에서 단계별 검수 기준과 화면 비교 예시를 확인합니다.
+
 ## 레포 구조
 
 ```

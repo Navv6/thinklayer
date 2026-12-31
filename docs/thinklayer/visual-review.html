@@ -1,0 +1,19 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ThinkLayer · 변경 검토 예시</title>
+<style>
+*{box-sizing:border-box}body{margin:4vw auto;max-width:960px;padding:0 18px;background:#f3f5f3;color:#192e32;font:16px/1.6 system-ui}small{color:#22665d;letter-spacing:1px}h1{margin:8px 0;letter-spacing:-1.5px}nav,section{display:flex;gap:12px;flex-wrap:wrap;margin:20px 0}button,article{background:white;border:1px solid #cfdbd5;border-radius:12px;padding:14px;color:inherit;font:inherit}button{cursor:pointer}button[aria-pressed=true]{background:#16483e;color:white}article{flex:1;min-width:240px}svg{display:block;max-width:100%;margin:12px auto;width:285px}#note{background:#e1ede7;padding:18px;border-radius:10px}label{display:block}input{width:100%;accent-color:#175449}#stack{position:relative;width:min(100%,320px);margin:auto}#stack>div+div{position:absolute;inset:0}#stack svg{margin:0 auto}p{margin:6px 0}
+</style>
+<small>THINKLAYER　 /　 VISUAL REVIEW　 ·　 가상 예시</small>
+<h1>내보내기 버튼은 어디에 둘까?</h1>
+<p>모바일에서 버튼을 쉽게 찾으면서 마지막 블록까지 읽을 수 있어야 한다.</p>
+<nav><button>최초 A → 최종 C</button><button>최초 A → 반려 B</button><button>반려 B → 수정 C</button></nav>
+<div id="note" aria-live="polite"></div><section></section>
+<details><summary>두 화면 겹쳐 보기</summary><div id="stack"><div></div><div></div></div><label>오른쪽 화면이 보이는 비율<input type="range" value="50"></label></details>
+<p>변경 이력　 A 기준 → B 반려 → A에서 다시 시작 → C 검증 통과</p>
+<small>설명용 벡터 시안 · 실제 제품 캡처나 사용자 실험 결과가 아닙니다.</small>
+<script>
+const names=['A · 최초 화면','B · 반려된 시도','C · 마지막 정상본']
+function frame(i){let y=[393,324,393][i];return `<svg role="img" aria-label="${names[i]}" viewBox="0 0 300 470"><rect width="300" height="470" rx="22" fill="#15212c"/><text x="20" y="38" font-size="16" fill="white">ATLAS　/　Builder</text><text x="20" y="76" fill="#aabccc" font-size="12">페이지 구성　·　블록 3개</text>${['Hero','Project Gallery','Contact'].map((s,j)=>`<g transform="translate(15 ${92+j*96})"><rect width="270" height="84" rx="9" fill="#2b3a4a"/><rect x="12" y="12" width="60" height="60" rx="6" fill="${['#97caba','#cba895','#cfce96'][j]}"/><text x="86" y="37" fill="white" font-size="15">${s}</text><text x="86" y="61" fill="#c4d5db" font-size="12">블록 설정　→</text></g>`).join('')}${i===2?'<path d="M16 381H284" stroke="#7e9c99"/>':''}<rect x="${i?15:172}" y="${y}" width="${i?270:113}" height="48" rx="9" fill="${i?'#80eed0':'#344657'}"/><text x="${i?150:229}" y="${y+30}" text-anchor="middle" font-size="14" fill="${i?'#14362d':'#fff'}">내보내기 ↗</text>${i===1?'<rect x="12" y="320" width="276" height="56" rx="9" fill="none" stroke="#ff776b" stroke-width="3"/>':''}</svg>`}
+const buttons=[...document.querySelectorAll('button')], slider=document.querySelector('input')
+function select(n){let pair=[[0,2],[0,1],[1,2]][n];buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===n));document.querySelector('section').innerHTML=pair.map(i=>'<article><b>'+names[i]+'</b>'+frame(i)+'</article>').join('');document.querySelectorAll('#stack div').forEach((d,j)=>d.innerHTML=frame(pair[j]));document.querySelector('#note').textContent=['버튼 너비와 대비를 높이고 하단에 전용 공간을 확보했다. 마지막 카드의 설정도 보인다.','고정 버튼이 Contact 설정을 가렸다. 작은 화면에서 가려짐을 검사하는 회귀 테스트를 추가한다.','버튼을 목록과 분리했다. 실제 구현에서는 마지막 설정의 클릭 가능 여부와 키보드 이동을 검증한다.'][n]}
+buttons.forEach((b,i)=>b.onclick=()=>select(i));slider.oninput=()=>document.querySelector('#stack div+div').style.clipPath='inset(0 '+(100-slider.value)+'% 0 0)';select(0);slider.oninput()
+</script></html>

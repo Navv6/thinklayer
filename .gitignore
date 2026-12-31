@@ -1,0 +1,10 @@
+# Local ThinkLayer sessions, snapshots, evidence and temporary exports
+.thinklayer/
+.thinklayer-local/
+# Local model configuration and development environments
+.env
+.env.*
+!.env.example
+.venv/
+__pycache__/
+.pytest_cache/
