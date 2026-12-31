@@ -37,18 +37,20 @@ thinklayer project add ai-docent --name "AI Docent" --kind product
 thinklayer db agent-login       # 에이전트용 접속 정보. 다시 실행하면 이전 비밀번호는 못 쓴다
 ```
 
+Windows PowerShell에서는 `cp` 대신 `Copy-Item`, `export 이름='값'` 대신 `$env:이름='값'`을 쓴다.
+
 관리자 접속 정보(`THINKLAYER_DATABASE_URL`)는 사람이 쓰는 터미널에만 둔다. 에이전트가 같은 운영체제 계정으로
 실행되어 이 값을 읽을 수 있으면 승인 규칙을 우회할 수 있다.
 
 ## 에이전트 연결
 
-MCP 서버로 `thinklayer mcp`를 등록한다. Orca를 쓰면 **Settings → MCP servers**에 한 번만 등록해도 된다.
+MCP 서버로 `thinklayer mcp`를 등록한다. Orca에서는 한 번만 등록하면 된다. 자세한 순서는 [Orca 연결과 인계 시험](../docs/thinklayer/03-ORCA.md)을 따른다.
 
 | 환경 변수 | 값 |
 |---|---|
 | `THINKLAYER_AGENT_URL` | `db agent-login`이 출력한 값 |
 | `THINKLAYER_WORKSPACE` | `navv6` |
-| `THINKLAYER_ACTOR` | `claude` 또는 `codex` |
+| `THINKLAYER_ACTOR` | 선택. 비우면 접속한 도구에 따라 `claude`, `codex`로 기록 |
 
 외주는 고객마다 작업 공간과 MCP 등록을 따로 만들고, 그 고객의 저장소에서만 켠다.
 
@@ -66,6 +68,7 @@ thinklayer context ai-docent                       # 승인할 것, 실패, 진�
 thinklayer item approve ai-docent engine 2         # 버전 2를 확정
 thinklayer item reject ai-docent engine 3 --reason "너무 복잡함"
 thinklayer search "한국어 검색"                     # 모든 프로젝트의 과거 기록
+thinklayer check-handoff ai-docent task_7          # 에이전트 간 인계가 완료되었는지 판정
 thinklayer replay ai-docent 12                     # 실패 12의 재현 명령 확인. --yes를 붙이면 실행
 thinklayer finish ai-docent 7 cancelled --summary "재부팅으로 중단"
 thinklayer gaps                                    # Curio 학습 주제 후보
@@ -74,11 +77,13 @@ thinklayer gaps                                    # Curio 학습 주제 후보
 ## 백업과 복원
 
 ```sh
-docker compose exec -T db pg_dump -U thinklayer -Fc thinklayer > thinklayer.dump
+docker compose exec db pg_dump -U thinklayer -Fc -f /tmp/thinklayer.dump thinklayer
+docker compose cp db:/tmp/thinklayer.dump thinklayer.dump
 
 # 새 서버: 역할은 백업에 들어 있지 않으므로 먼저 만든다
-docker compose exec -T db psql -U thinklayer -c 'CREATE ROLE thinklayer_agent NOLOGIN'
-docker compose exec -T db pg_restore -U thinklayer -d thinklayer --exit-on-error < thinklayer.dump
+docker compose exec db psql -U thinklayer -c 'CREATE ROLE thinklayer_agent NOLOGIN'
+docker compose cp thinklayer.dump db:/tmp/thinklayer.dump
+docker compose exec db pg_restore -U thinklayer -d thinklayer --exit-on-error /tmp/thinklayer.dump
 thinklayer db agent-login
 ```
 

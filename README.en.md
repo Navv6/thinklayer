@@ -8,7 +8,7 @@
 
 ![ThinkLayer concept demo](docs/demo.gif)
 
-*Concept demo. v0.1 is in progress; output is illustrative.*
+*Concept demo of the planning skill; output is illustrative.*
 
 ---
 
@@ -44,7 +44,7 @@ Then, only if you ask: `prd.md` and `agent-instructions.md`.
 - **Human editable.** What you confirm is never overwritten by the model.
 - **Use the AI you already have.** No model is bundled. See [Credentials](#credentials).
 
-## Quick start (v0.1)
+## Planning skill quick start
 
 ThinkLayer v0.1 is an **agent skill**: a set of instructions your coding
 agent runs inside its own session.
@@ -58,18 +58,21 @@ agent runs inside its own session.
 State is saved to `.thinklayer/state.json` in your project so you can stop and
 resume.
 
-## Developing ThinkLayer in Orca
+## Record engine
 
-The current product is the v0.1 planning skill. The proposed M1–M5 milestones cover validation, handoff, visual review, experience retrieval and supervised runs. Start with the [shared agent instructions](docs/thinklayer/03-ORCA.md) and reproduce the [M1 baseline](docs/thinklayer/04-REVIEW.md). See the [plan](docs/thinklayer/01-PLAN.md) and [technical design](docs/thinklayer/02-DESIGN.md) in Korean.
+Once you decide to build, `engine/` carries the experience forward. It stores decisions with their reasons, failures with their fixes, and verification results in PostgreSQL, and shares them with Claude Code and Codex over MCP. Only a person can confirm a decision, and each client's records are isolated. Task assignment and handoff are left to [Orca](https://github.com/stablyai/orca).
+
+Guides are in Korean: [install and usage](engine/README.md), [Orca setup and handoff test](docs/thinklayer/03-ORCA.md), [plan](docs/thinklayer/01-PLAN.md), [design](docs/thinklayer/02-DESIGN.md), [verification status](docs/thinklayer/04-REVIEW.md).
 
 ## Repository layout
 
 ```
+engine/                  record engine (PostgreSQL, CLI, MCP)
 skills/thinklayer/       the core skill (interview → MAP → GAP → PATH)
 packs/vibe-coding/       slots, question hints, gap rules, exports
 schemas/                 Project State JSON Schema
 examples/workout-tracker sample state, map and PRD
-docs/                    demo and design notes
+docs/                    demo, plan, design and Orca guide
 ```
 
 ## Packs
@@ -88,13 +91,14 @@ anything.
 
 ## Status and roadmap
 
-| Phase | Goal |
-| --- | --- |
-| 0. Concept | Schema and Vibe Coding Pack documented ← **now** |
-| 1. Prototype | One idea processed end to end |
-| 2. MVP | Local state, exports, 10–20 user tests |
-| 3. Validation | Measure gap usefulness and scope change |
-| 4. Release | Pack authoring guide, external packs |
+| Stage | Scope | Status |
+| --- | --- | --- |
+| Planning skill | Interview, MAP, GAP, PATH | v0.1 |
+| M1 Record | Decisions, failures, verification, approval | Built |
+| M2 Connect | Shared records between agents, Orca link | Built, not yet tested in Orca |
+| M3 Observe | UI before/after, morning report | Planned |
+| M4 Reuse | Semantic search over past experience | Keyword search only |
+| M5 Operate | Supervised unattended runs | Planned |
 
 ## Contributing
 

@@ -263,6 +263,20 @@ class Store:
 
     # --- 조회 ---
 
+    def check_handoff(self, project: str, task_ref: str) -> dict:
+        """한 에이전트가 넘긴 실행을 다른 에이전트가 이어받아 끝냈는지 확인한다."""
+        with self._tx() as cur:
+            p = self._project(cur, project)
+            rows = cur.execute(
+                "SELECT b.id AS run_id, a.id AS from_run_id, a.actor AS from_actor, b.actor AS to_actor, "
+                "a.status AS from_status, b.status AS to_status FROM runs b JOIN runs a ON a.id = b.continues_run_id "
+                "WHERE b.project_id = %s AND b.task_ref = %s AND a.task_ref = b.task_ref ORDER BY b.id",
+                [p["id"], task_ref]).fetchall()
+            for r in rows:
+                r["passed"] = (r["from_actor"] != r["to_actor"] and r["from_status"] == "handed_off"
+                               and r["to_status"] == "succeeded")
+            return {"task_ref": task_ref, "passed": any(r["passed"] for r in rows), "handoffs": rows}
+
     def get_context(self, project: str, task_ref: str | None = None, limit: int = 10) -> dict:
         """작업을 시작하거나 넘겨받을 때 필요한 기록을 한 번에 돌려준다."""
         limit = max(1, min(limit, 50))

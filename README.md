@@ -8,7 +8,7 @@
 
 ![ThinkLayer 콘셉트 데모](docs/demo.gif)
 
-*콘셉트 데모입니다. v0.1 개발 중이며 출력은 예시입니다.*
+*기획 스킬의 콘셉트 데모입니다. 출력은 예시입니다.*
 
 ---
 
@@ -41,7 +41,7 @@ AI 코딩 에이전트 덕분에 만드는 속도는 빨라졌지만, **무엇�
 - **사람이 확정.** 사용자가 확정한 내용은 모델이 덮어쓰지 않습니다.
 - **이미 쓰는 AI 그대로.** 모델을 내장하지 않습니다. [인증](#인증) 참고.
 
-## 빠른 시작 (v0.1)
+## 기획 스킬 빠른 시작
 
 v0.1은 **에이전트 스킬** 형태입니다. 사용 중인 코딩 에이전트가 자기 세션 안에서 실행하는 지침 묶음입니다.
 
@@ -51,13 +51,13 @@ v0.1은 **에이전트 스킬** 형태입니다. 사용 중인 코딩 에이전�
 
 상태는 프로젝트의 `.thinklayer/state.json`에 저장되어 중단 후 이어갈 수 있습니다.
 
-## Orca에서 ThinkLayer 개발하기
+## 기록 엔진
 
-현재 v0.1 기획 스킬 위에 작업 인계, 변경 이력, 경험 검색을 추가하는 계획입니다. 아래 M1~M5는 개발 순서이며 기존 스킬의 사용법은 위와 같습니다.
+만들기로 정한 뒤에는 `engine/`이 개발 경험을 이어 줍니다. 결정의 이유, 실패와 해결, 검증 결과를 PostgreSQL에 쌓고 Claude Code와 Codex가 MCP로 함께 씁니다. 확정은 사람만 할 수 있고, 고객별 기록은 분리됩니다. 작업 배정과 인계는 [Orca](https://github.com/stablyai/orca)에 맡깁니다.
 
-1. 저장소 루트에서 [Claude Code·Codex 공통 작업지시서](docs/thinklayer/03-ORCA.md)를 엽니다. 두 에이전트에 각각 구현자와 검토자 역할을 맡깁니다.
-2. [M1 기준선](docs/thinklayer/04-REVIEW.md)을 재현하고 상태 검증과 첫 사례 기록부터 구현합니다.
-3. [기획안](docs/thinklayer/01-PLAN.md)과 [설계안](docs/thinklayer/02-DESIGN.md)에서 단계별 검수 기준과 화면 비교 예시를 확인합니다.
+- [설치와 사용법](engine/README.md)
+- [Orca 연결과 인계 시험](docs/thinklayer/03-ORCA.md)
+- [기획](docs/thinklayer/01-PLAN.md) · [설계](docs/thinklayer/02-DESIGN.md) · [검증 현황](docs/thinklayer/04-REVIEW.md)
 
 ## 레포 구조
 
@@ -67,7 +67,7 @@ skills/thinklayer/       핵심 스킬 (인터뷰 → MAP → GAP → PATH)
 packs/vibe-coding/       Slot, 질문 힌트, Gap 규칙, Export 형식
 schemas/                 Project State JSON Schema
 examples/workout-tracker 예시 상태, 맵, PRD
-docs/                    데모와 설계 문서
+docs/                    데모, 기획, 설계, Orca 연결 안내
 ```
 
 ## Pack
@@ -80,13 +80,14 @@ ThinkLayer는 AI 계정의 비밀번호, 인증 정보, 세션 토큰을 요청�
 
 ## 진행 상황
 
-| 단계 | 목표 |
-| --- | --- |
-| 0. Concept | Schema와 Vibe Coding Pack 문서화 ← **현재** |
-| 1. Prototype | 아이디어 하나를 끝까지 처리 |
-| 2. MVP | 로컬 상태 저장, Export, 사용자 테스트 10~20명 |
-| 3. Validation | Gap 유용성과 범위 변화 측정 |
-| 4. Release | Pack 작성 가이드, 외부 Pack |
+| 단계 | 내용 | 상태 |
+| --- | --- | --- |
+| 기획 스킬 | 인터뷰, MAP, GAP, PATH | v0.1 |
+| M1 Record | 결정·실패·검증 기록과 승인 | 구현 |
+| M2 Connect | 에이전트 간 기록 공유, Orca 연결 | 구현. 실제 Orca 시험 전 |
+| M3 Observe | UI 전후 비교, 아침 보고 | 예정 |
+| M4 Reuse | 경험의 의미 검색과 재사용 | 단어 검색만 구현 |
+| M5 Operate | 감독 아래의 무인 실행 | 예정 |
 
 ## 기여
 

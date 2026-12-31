@@ -65,6 +65,9 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("project")
     a.add_argument("--task")
     a.add_argument("--json", action="store_true")
+    a = sub.add_parser("check-handoff", help="에이전트 간 인계가 기록상 완료되었는지 판정")
+    a.add_argument("project")
+    a.add_argument("task_ref")
     a = sub.add_parser("search", help="작업 공간 전체 검색")
     a.add_argument("query")
     a.add_argument("--project")
@@ -149,6 +152,10 @@ def _run(args) -> int:
             if not args.json:
                 print(context_markdown(result), end="")
                 return 0
+        case "check-handoff", _:
+            result = store.check_handoff(args.project, args.task_ref)
+            print(json.dumps(result, ensure_ascii=False, indent=2))
+            return 0 if result["passed"] else 1
         case "search", _:
             result = store.search(args.query, args.project)
         case "gaps", _:

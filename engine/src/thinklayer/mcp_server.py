@@ -2,9 +2,10 @@
 
 import json
 import os
+from dataclasses import replace
 from typing import Any, Literal
 
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
 from .db import assert_agent_role
@@ -22,72 +23,81 @@ EventKind = Literal["attempt", "success", "failure", "fix", "verification", "cha
                     "knowledge_gap", "note"]
 
 
-def build_server(store: Store) -> MCPServer:
+def _actor(ctx: Context) -> str:
+    """접속한 도구가 밝힌 이름. 기록 구분용이며 신원을 보증하지 않는다."""
+    params = ctx.session.client_params
+    name = params.client_info.name.lower() if params else ""
+    return next((known for known in ("claude", "codex") if known in name), name or "agent")
+
+
+def build_server(base: Store) -> MCPServer:
+    """base.actor가 비어 있으면 접속한 도구의 이름을 쓴다."""
     server = MCPServer("thinklayer", instructions=INSTRUCTIONS)
 
-    def call(fn, *args, **kwargs) -> str:
+    def call(ctx: Context, method: str, *args) -> str:
+        store = base if base.actor else replace(base, actor=_actor(ctx))
         try:
-            return json.dumps(fn(*args, **kwargs), ensure_ascii=False, default=str)
+            return json.dumps(getattr(store, method)(*args), ensure_ascii=False, default=str)
         except StoreError as e:
             raise ToolError(str(e)) from e
 
     @server.tool()
-    def list_projects() -> str:
+    def list_projects(ctx: Context) -> str:
         """현재 작업 공간의 프로젝트 목록."""
-        return call(store.list_projects)
+        return call(ctx, "list_projects")
 
     @server.tool()
-    def get_context(project: str, task_ref: str | None = None, limit: int = 10) -> str:
+    def get_context(ctx: Context, project: str, task_ref: str | None = None, limit: int = 10) -> str:
         """확정 사항, 승인 대기 제안, 실패, 최근 실행과 다음 할 일. task_ref를 주면 실행과 이력만 그 작업으로 좁힌다."""
-        return call(store.get_context, project, task_ref, limit)
+        return call(ctx, "get_context", project, task_ref, limit)
 
     @server.tool()
-    def search_records(query: str, project: str | None = None, limit: int = 20) -> str:
+    def search_records(ctx: Context, query: str, project: str | None = None, limit: int = 20) -> str:
         """작업 공간의 모든 프로젝트에서 과거 결정과 실패를 단어로 찾는다. 모든 단어를 포함해야 한다."""
-        return call(store.search, query, project, limit)
+        return call(ctx, "search", query, project, limit)
 
     @server.tool()
-    def get_item_history(project: str, key: str) -> str:
+    def get_item_history(ctx: Context, project: str, key: str) -> str:
         """요구사항이나 결정의 모든 버전과 승인·거절 이유."""
-        return call(store.item_history, project, key)
+        return call(ctx, "item_history", project, key)
 
     @server.tool()
     def propose_item(
-        project: str, kind: Literal["requirement", "constraint", "decision", "preference"], key: str, title: str,
+        ctx: Context, project: str, kind: Literal["requirement", "constraint", "decision", "preference"], key: str, title: str,
         content: str, rationale: str = "", alternatives: list[str] | None = None, source: str = "",
         retire: bool = False, expected_revision: int | None = None,
     ) -> str:
         """요구사항·제약·결정·선호를 제안한다. key는 영문 소문자, 숫자, 하이픈. 사람이 승인하기 전에는 확정이 아니다."""
-        return call(store.propose_item, project, kind, key, title, content, rationale, alternatives, source, retire,
+        return call(ctx, "propose_item", project, kind, key, title, content, rationale, alternatives, source, retire,
                     expected_revision)
 
     @server.tool()
     def start_run(
-        project: str, goal: str, task_ref: str | None = None, dispatch_ref: str | None = None,
+        ctx: Context, project: str, goal: str, task_ref: str | None = None, dispatch_ref: str | None = None,
         base_commit: str | None = None, continues_run_id: int | None = None,
     ) -> str:
         """작업 시도를 시작하고 run id를 받는다."""
-        return call(store.start_run, project, goal, task_ref, dispatch_ref, base_commit, continues_run_id)
+        return call(ctx, "start_run", project, goal, task_ref, dispatch_ref, base_commit, continues_run_id)
 
     @server.tool()
     def record_event(
-        project: str, kind: EventKind, title: str, detail: str = "", run_id: int | None = None,
+        ctx: Context, project: str, kind: EventKind, title: str, detail: str = "", run_id: int | None = None,
         failure_id: int | None = None, outcome: Literal["passed", "failed"] | None = None,
         reproduce: str | None = None, data: dict[str, Any] | None = None, idempotency_key: str | None = None,
     ) -> str:
         """이력을 추가한다. failure에는 reproduce(재현 명령), fix에는 failure_id, verification에는 outcome이 필요하다.
         실패를 해결했다면 verification에도 failure_id를 넣는다. 모르는 개념은 knowledge_gap으로 남긴다."""
-        return call(store.record_event, project, kind, title, detail, run_id, failure_id, outcome, reproduce, data,
+        return call(ctx, "record_event", project, kind, title, detail, run_id, failure_id, outcome, reproduce, data,
                     idempotency_key)
 
     @server.tool()
     def finish_run(
-        project: str, run_id: int,
+        ctx: Context, project: str, run_id: int,
         status: Literal["succeeded", "unverified", "failed", "blocked", "handed_off", "cancelled"],
         summary: str, next_step: str = "",
     ) -> str:
         """작업 시도를 끝낸다. 검증이 통과하지 않았으면 succeeded 대신 unverified를 쓴다."""
-        return call(store.finish_run, project, run_id, status, summary, next_step)
+        return call(ctx, "finish_run", project, run_id, status, summary, next_step)
 
     return server
 
@@ -98,4 +108,4 @@ def main() -> None:
     except KeyError as e:
         raise SystemExit(f"환경 변수 {e.args[0]}가 필요합니다.") from None
     assert_agent_role(url)
-    build_server(Store(url, workspace, os.environ.get("THINKLAYER_ACTOR", "agent"))).run()
+    build_server(Store(url, workspace, os.environ.get("THINKLAYER_ACTOR", ""))).run()

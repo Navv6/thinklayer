@@ -1,10 +1,11 @@
+import asyncio
 import json
 import os
 import subprocess
 import sys
 
 import pytest
-from mcp import Client, StdioServerParameters, stdio_client
+from mcp import Client, Implementation, StdioServerParameters, stdio_client
 
 CLI = [sys.executable, "-c", "from thinklayer.cli import main; main()"]
 
@@ -16,7 +17,6 @@ def run(owner, ws, *args, **env):
 
 def test_mcp_over_stdio(ws, urls):
     human, agent = ws
-    import asyncio
 
     async def scenario():
         params = StdioServerParameters(command=sys.executable, args=CLI[1:] + ["mcp"], env={
@@ -42,6 +42,35 @@ def test_mcp_over_stdio(ws, urls):
     assert not done[0]
     ctx = human.get_context("docent")
     assert ctx["runs"][0]["actor"] == "codex" and ctx["pending"][0]["proposed_by_kind"] == "agent"
+
+
+def test_handoff_identified_by_client_name(ws, urls):
+    """MCP를 한 번만 등록해도 접속한 도구 이름으로 두 에이전트를 구분한다."""
+    human, agent = ws
+    env = {**os.environ, "THINKLAYER_AGENT_URL": urls[1], "THINKLAYER_WORKSPACE": agent.workspace}
+    env.pop("THINKLAYER_ACTOR", None)
+
+    async def work(client_name, continues, status):
+        params = StdioServerParameters(command=sys.executable, args=CLI[1:] + ["mcp"], env=env)
+        async with Client(stdio_client(params), client_info=Implementation(name=client_name, version="1")) as client:
+            async def call(name, **args):
+                r = await client.call_tool(name, {"project": "docent", **args})
+                assert not r.is_error, r.content[0].text
+                return json.loads(r.content[0].text)
+
+            run_id = (await call("start_run", goal="g", task_ref="t1", continues_run_id=continues))["id"]
+            await call("record_event", kind="verification", title="t", outcome="passed", run_id=run_id)
+            await call("finish_run", run_id=run_id, status=status, summary="s", next_step="n")
+            return run_id
+
+    check = (urls[0], human.workspace, "check-handoff", "docent", "t1")
+    first = asyncio.run(work("claude-code", None, "handed_off"))
+    assert run(*check).returncode == 1
+    asyncio.run(work("codex-mcp-client", first, "succeeded"))
+    done = run(*check)
+    assert done.returncode == 0
+    handoff = json.loads(done.stdout)["handoffs"][0]
+    assert (handoff["from_actor"], handoff["to_actor"]) == ("claude", "codex")
 
 
 def test_mcp_refuses_owner_credentials(ws, urls):
