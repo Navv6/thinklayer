@@ -62,6 +62,7 @@ v0.1은 **에이전트 스킬** 형태입니다. 사용 중인 코딩 에이전�
 ## 레포 구조
 
 ```
+engine/                  기록 엔진 (PostgreSQL, CLI, MCP). 설치와 사용법은 engine/README.md
 skills/thinklayer/       핵심 스킬 (인터뷰 → MAP → GAP → PATH)
 packs/vibe-coding/       Slot, 질문 힌트, Gap 규칙, Export 형식
 schemas/                 Project State JSON Schema

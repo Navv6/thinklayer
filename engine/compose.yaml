@@ -1,0 +1,17 @@
+services:
+  db:
+    image: postgres:16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: thinklayer
+      POSTGRES_DB: thinklayer
+      POSTGRES_PASSWORD: ${THINKLAYER_DB_PASSWORD:?THINKLAYER_DB_PASSWORD를 .env에 설정하세요}
+    # 이 컴퓨터 안에서만 접속할 수 있다.
+    ports: ["127.0.0.1:${THINKLAYER_DB_PORT:-5432}:5432"]
+    volumes: ["db:/var/lib/postgresql/data"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U thinklayer"]
+      interval: 5s
+      retries: 10
+volumes:
+  db:

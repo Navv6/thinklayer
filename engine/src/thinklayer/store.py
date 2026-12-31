@@ -1,0 +1,346 @@
+"""기록 서비스. CLI와 MCP가 같은 규칙을 쓴다."""
+
+from collections.abc import Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass
+
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+
+from .redact import redact
+
+FINAL_STATUSES = ("succeeded", "unverified", "failed", "blocked", "handed_off", "cancelled")
+
+
+class StoreError(Exception):
+    """code로 원인을 구분할 수 있는 사용자용 오류."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(f"{code}: {message}")
+        self.code = code
+
+
+@dataclass(frozen=True)
+class Store:
+    url: str
+    workspace: str
+    actor: str
+    actor_kind: str = "agent"
+
+    @contextmanager
+    def _tx(self) -> Iterator[psycopg.Cursor]:
+        try:
+            with psycopg.connect(self.url, row_factory=dict_row) as conn, conn.cursor() as cur:
+                cur.execute("SELECT set_config('thinklayer.workspace', %s, true)", [self.workspace])
+                yield cur
+        except psycopg.errors.InsufficientPrivilege as e:
+            raise StoreError("FORBIDDEN", "이 계정에 허용되지 않은 작업입니다.") from e
+        except (psycopg.errors.CheckViolation, psycopg.errors.DataError) as e:
+            raise StoreError("INVALID", e.diag.message_primary or "입력값이 규칙에 맞지 않습니다.") from e
+        except psycopg.errors.UniqueViolation as e:
+            raise StoreError("CONFLICT", "같은 식별자의 기록이 이미 있습니다.") from e
+
+    def _workspace(self, cur) -> dict:
+        row = cur.execute("SELECT * FROM workspaces WHERE key = %s", [self.workspace]).fetchone()
+        if not row:
+            raise StoreError("NOT_FOUND", f"작업 공간 '{self.workspace}'이 없습니다.")
+        return row
+
+    def _project(self, cur, key: str) -> dict:
+        ws = self._workspace(cur)
+        row = cur.execute("SELECT * FROM projects WHERE workspace_id = %s AND key = %s", [ws["id"], key]).fetchone()
+        if not row:
+            raise StoreError("NOT_FOUND", f"작업 공간 '{self.workspace}'에 프로젝트 '{key}'가 없습니다.")
+        return row
+
+    def _require_human(self) -> None:
+        if self.actor_kind != "human":
+            raise StoreError("FORBIDDEN", "사람만 할 수 있는 작업입니다.")
+
+    # --- 작업 공간과 프로젝트 ---
+
+    def add_workspace(self, name: str, kind: str) -> dict:
+        self._require_human()
+        with self._tx() as cur:
+            return cur.execute(
+                "INSERT INTO workspaces (key, name, kind) VALUES (%s, %s, %s) RETURNING *",
+                [self.workspace, name, kind],
+            ).fetchone()
+
+    def list_workspaces(self) -> list[dict]:
+        with self._tx() as cur:
+            return cur.execute("SELECT * FROM workspaces ORDER BY key").fetchall()
+
+    def add_project(self, key: str, name: str, kind: str, repo_url: str | None = None) -> dict:
+        self._require_human()
+        with self._tx() as cur:
+            ws = self._workspace(cur)
+            if (ws["kind"] == "client") != (kind == "client"):
+                raise StoreError("INVALID", "client 프로젝트는 client 작업 공간에만, 나머지는 internal에만 만듭니다.")
+            return cur.execute(
+                "INSERT INTO projects (workspace_id, key, name, kind, repo_url) VALUES (%s, %s, %s, %s, %s) RETURNING *",
+                [ws["id"], key, name, kind, repo_url],
+            ).fetchone()
+
+    def list_projects(self) -> list[dict]:
+        with self._tx() as cur:
+            ws = self._workspace(cur)
+            return cur.execute(
+                "SELECT key, name, kind, repo_url FROM projects WHERE workspace_id = %s ORDER BY key", [ws["id"]]
+            ).fetchall()
+
+    # --- 요구사항·제약·결정·선호 ---
+
+    def propose_item(
+        self, project: str, kind: str, key: str, title: str, content: str, rationale: str = "",
+        alternatives: list[str] | None = None, source: str = "", retire: bool = False,
+        expected_revision: int | None = None,
+    ) -> dict:
+        """새 버전을 제안한다. 확정값은 사람이 승인할 때까지 바뀌지 않는다."""
+        if kind == "decision" and not rationale.strip():
+            raise StoreError("INVALID", "결정에는 이유(rationale)가 필요합니다.")
+        title, content, rationale, source = (redact(v) for v in (title, content, rationale, source))
+        with self._tx() as cur:
+            p = self._project(cur, project)
+            cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))", [f"item:{p['id']}:{key}"])
+            item = cur.execute("SELECT * FROM items WHERE project_id = %s AND key = %s", [p["id"], key]).fetchone()
+            if item and item["kind"] != kind:
+                raise StoreError("CONFLICT", f"'{key}'는 이미 {item['kind']}로 등록되어 있습니다.")
+            if not item:
+                if retire:
+                    raise StoreError("NOT_FOUND", f"폐기할 항목 '{key}'가 없습니다.")
+                item = cur.execute(
+                    "INSERT INTO items (workspace_id, project_id, kind, key) VALUES (%s, %s, %s, %s) RETURNING *",
+                    [p["workspace_id"], p["id"], kind, key],
+                ).fetchone()
+            last = cur.execute(
+                "SELECT coalesce(max(revision), 0) AS n FROM item_revisions WHERE item_id = %s", [item["id"]]
+            ).fetchone()["n"]
+            if expected_revision is not None and expected_revision != last:
+                raise StoreError("CONFLICT", f"최신 버전은 {last}입니다. 다시 읽고 제안하세요.")
+            rev = cur.execute(
+                "INSERT INTO item_revisions (workspace_id, item_id, revision, action, title, content, rationale, "
+                "alternatives, source, actor_kind, actor) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *",
+                [p["workspace_id"], item["id"], last + 1, "retire" if retire else "set", title, content, rationale,
+                 Jsonb(redact(alternatives or [])), source, self.actor_kind, self.actor],
+            ).fetchone()
+            return {"key": key, "kind": kind, "revision": rev["revision"], "state": "proposed",
+                    "confirmed_revision": item["confirmed_revision"]}
+
+    def decide_item(self, project: str, key: str, revision: int, approve: bool, reason: str = "") -> dict:
+        """사람이 특정 버전을 승인하거나 거절한다."""
+        self._require_human()
+        with self._tx() as cur:
+            p = self._project(cur, project)
+            item = cur.execute(
+                "SELECT * FROM items WHERE project_id = %s AND key = %s FOR UPDATE", [p["id"], key]
+            ).fetchone()
+            if not item or not cur.execute(
+                "SELECT 1 FROM item_revisions WHERE item_id = %s AND revision = %s", [item["id"], revision]
+            ).fetchone():
+                raise StoreError("NOT_FOUND", f"'{key}'의 버전 {revision}이 없습니다.")
+            if cur.execute(
+                "SELECT 1 FROM approvals WHERE item_id = %s AND revision = %s", [item["id"], revision]
+            ).fetchone():
+                raise StoreError("CONFLICT", "이미 결정된 버전입니다. 바꾸려면 새 버전을 제안하세요.")
+            if approve and item["confirmed_revision"] and revision < item["confirmed_revision"]:
+                raise StoreError("CONFLICT", f"더 최신인 버전 {item['confirmed_revision']}이 이미 확정되었습니다.")
+            cur.execute(
+                "INSERT INTO approvals (workspace_id, item_id, revision, decision, decided_by, reason) "
+                "VALUES (%s, %s, %s, %s, %s, %s)",
+                [p["workspace_id"], item["id"], revision, "approved" if approve else "rejected", self.actor,
+                 redact(reason)],
+            )
+            if approve:
+                cur.execute("UPDATE items SET confirmed_revision = %s WHERE id = %s", [revision, item["id"]])
+            return {"key": key, "revision": revision, "decision": "approved" if approve else "rejected"}
+
+    def item_history(self, project: str, key: str) -> list[dict]:
+        with self._tx() as cur:
+            p = self._project(cur, project)
+            rows = cur.execute(
+                "SELECT r.revision, r.action, r.title, r.content, r.rationale, r.alternatives, r.source, r.actor_kind, "
+                "r.actor, r.created_at, coalesce(a.decision, 'proposed') AS state, a.decided_by, a.reason, "
+                "i.confirmed_revision = r.revision AS current "
+                "FROM items i JOIN item_revisions r ON r.item_id = i.id "
+                "LEFT JOIN approvals a ON a.item_id = r.item_id AND a.revision = r.revision "
+                "WHERE i.project_id = %s AND i.key = %s ORDER BY r.revision",
+                [p["id"], key],
+            ).fetchall()
+            if not rows:
+                raise StoreError("NOT_FOUND", f"항목 '{key}'가 없습니다.")
+            return rows
+
+    # --- 작업 시도와 이력 ---
+
+    def start_run(
+        self, project: str, goal: str, task_ref: str | None = None, dispatch_ref: str | None = None,
+        base_commit: str | None = None, continues_run_id: int | None = None,
+    ) -> dict:
+        with self._tx() as cur:
+            p = self._project(cur, project)
+            if continues_run_id is not None:
+                self._run(cur, p, continues_run_id)
+            return cur.execute(
+                "INSERT INTO runs (workspace_id, project_id, goal, task_ref, dispatch_ref, base_commit, "
+                "continues_run_id, actor_kind, actor) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id, status, started_at",
+                [p["workspace_id"], p["id"], redact(goal), task_ref, dispatch_ref, base_commit, continues_run_id,
+                 self.actor_kind, self.actor],
+            ).fetchone()
+
+    def _run(self, cur, p: dict, run_id: int) -> dict:
+        run = cur.execute("SELECT * FROM runs WHERE project_id = %s AND id = %s", [p["id"], run_id]).fetchone()
+        if not run:
+            raise StoreError("NOT_FOUND", f"이 프로젝트에 실행 {run_id}이 없습니다.")
+        return run
+
+    def record_event(
+        self, project: str, kind: str, title: str, detail: str = "", run_id: int | None = None,
+        failure_id: int | None = None, outcome: str | None = None, reproduce: str | None = None,
+        data: dict | None = None, idempotency_key: str | None = None,
+    ) -> dict:
+        if (kind == "verification") != (outcome is not None):
+            raise StoreError("INVALID", "outcome(passed/failed)은 verification에만, 그리고 반드시 필요합니다.")
+        if kind == "fix" and failure_id is None:
+            raise StoreError("INVALID", "fix에는 고친 실패의 failure_id가 필요합니다.")
+        if failure_id is not None and kind not in ("fix", "verification"):
+            raise StoreError("INVALID", "failure_id는 fix와 verification에만 씁니다.")
+        body = {"kind": kind, "title": redact(title), "detail": redact(detail), "run_id": run_id,
+                "parent_id": failure_id, "outcome": outcome, "reproduce": redact(reproduce), "data": redact(data or {})}
+        with self._tx() as cur:
+            p = self._project(cur, project)
+            if idempotency_key:
+                cur.execute("SELECT pg_advisory_xact_lock(hashtextextended(%s, 0))",
+                            [f"event:{p['id']}:{idempotency_key}"])
+                old = cur.execute("SELECT * FROM events WHERE project_id = %s AND idempotency_key = %s",
+                                  [p["id"], idempotency_key]).fetchone()
+                if old:
+                    if any(old[k] != v for k, v in body.items()):
+                        raise StoreError("CONFLICT", "같은 idempotency_key로 다른 내용을 보냈습니다.")
+                    return {"id": old["id"], "duplicate": True}
+            if run_id is not None and self._run(cur, p, run_id)["status"] != "running":
+                raise StoreError("CONFLICT", "이미 끝난 실행입니다. 새 실행을 시작하세요.")
+            if failure_id is not None and not cur.execute(
+                "SELECT 1 FROM events WHERE project_id = %s AND id = %s AND kind = 'failure'", [p["id"], failure_id]
+            ).fetchone():
+                raise StoreError("NOT_FOUND", f"이 프로젝트에 실패 기록 {failure_id}이 없습니다.")
+            row = cur.execute(
+                "INSERT INTO events (workspace_id, project_id, run_id, parent_id, kind, title, detail, outcome, "
+                "reproduce, data, idempotency_key, actor_kind, actor) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+                [p["workspace_id"], p["id"], run_id, failure_id, kind, body["title"], body["detail"], outcome,
+                 body["reproduce"], Jsonb(body["data"]), idempotency_key, self.actor_kind, self.actor],
+            ).fetchone()
+            return {"id": row["id"], "duplicate": False}
+
+    def finish_run(self, project: str, run_id: int, status: str, summary: str, next_step: str = "") -> dict:
+        """실행을 끝낸다. 통과한 검증이 없으면 succeeded로 끝낼 수 없다."""
+        if status not in FINAL_STATUSES:
+            raise StoreError("INVALID", f"status는 {', '.join(FINAL_STATUSES)} 중 하나입니다.")
+        if not summary.strip():
+            raise StoreError("INVALID", "summary가 필요합니다.")
+        if status in ("blocked", "handed_off", "failed") and not next_step.strip():
+            raise StoreError("INVALID", f"{status}로 끝낼 때는 다음에 할 일(next_step)이 필요합니다.")
+        with self._tx() as cur:
+            p = self._project(cur, project)
+            if self._run(cur, p, run_id)["status"] != "running":
+                raise StoreError("CONFLICT", "이미 끝난 실행입니다.")
+            if status == "succeeded":
+                last = cur.execute("SELECT outcome FROM events WHERE run_id = %s AND kind = 'verification' "
+                                   "ORDER BY id DESC LIMIT 1", [run_id]).fetchone()
+                if not last or last["outcome"] != "passed":
+                    raise StoreError("INCOMPLETE", "마지막 검증이 통과하지 않았습니다. 검증을 기록하거나 unverified로 끝내세요.")
+                left = cur.execute("SELECT id FROM failures WHERE run_id = %s AND state <> 'resolved'", [run_id]).fetchall()
+                if left:
+                    ids = ", ".join(str(r["id"]) for r in left)
+                    raise StoreError("INCOMPLETE", f"이 실행의 실패 {ids}이 검증된 해결 상태가 아닙니다.")
+            return cur.execute(
+                "UPDATE runs SET status = %s, summary = %s, next_step = %s, ended_at = now() WHERE id = %s "
+                "RETURNING id, status, ended_at",
+                [status, redact(summary), redact(next_step), run_id],
+            ).fetchone()
+
+    # --- 조회 ---
+
+    def get_context(self, project: str, task_ref: str | None = None, limit: int = 10) -> dict:
+        """작업을 시작하거나 넘겨받을 때 필요한 기록을 한 번에 돌려준다."""
+        limit = max(1, min(limit, 50))
+        with self._tx() as cur:
+            p = self._project(cur, project)
+            cols = ("i.key, i.kind, r.revision, r.title, r.content, r.rationale, r.alternatives, r.source, "
+                    "r.actor_kind AS proposed_by_kind, r.actor AS proposed_by")
+            confirmed = cur.execute(
+                f"SELECT {cols} FROM items i JOIN item_revisions r ON r.item_id = i.id AND r.revision = i.confirmed_revision "
+                "WHERE i.project_id = %s AND r.action = 'set' ORDER BY i.kind, i.key", [p["id"]]).fetchall()
+            pending = cur.execute(
+                f"SELECT {cols}, r.action, i.confirmed_revision FROM items i JOIN item_revisions r ON r.item_id = i.id "
+                "LEFT JOIN approvals a ON a.item_id = r.item_id AND a.revision = r.revision "
+                "WHERE i.project_id = %s AND a.item_id IS NULL AND r.revision > coalesce(i.confirmed_revision, 0) "
+                "ORDER BY i.key, r.revision", [p["id"]]).fetchall()
+            fcols = "id, title, detail, reproduce, state, fix_title, fix_detail, created_at"
+            unresolved = cur.execute(
+                f"SELECT {fcols} FROM failures WHERE project_id = %s AND state <> 'resolved' ORDER BY id DESC LIMIT %s",
+                [p["id"], limit]).fetchall()
+            unresolved_total = cur.execute(
+                "SELECT count(*) AS n FROM failures WHERE project_id = %s AND state <> 'resolved'", [p["id"]]
+            ).fetchone()["n"]
+            resolved = cur.execute(
+                f"SELECT {fcols} FROM failures WHERE project_id = %s AND state = 'resolved' ORDER BY id DESC LIMIT %s",
+                [p["id"], limit]).fetchall()
+            runs = cur.execute(
+                "SELECT id, goal, task_ref, dispatch_ref, base_commit, continues_run_id, status, summary, next_step, "
+                "actor, started_at, ended_at FROM runs WHERE project_id = %(p)s "
+                "AND (%(t)s::text IS NULL OR task_ref = %(t)s) ORDER BY id DESC LIMIT %(n)s",
+                {"p": p["id"], "t": task_ref, "n": limit}).fetchall()
+            recent = cur.execute(
+                "SELECT id, run_id, kind, title, outcome, actor, created_at FROM events WHERE project_id = %(p)s "
+                "AND (%(t)s::text IS NULL OR run_id IN (SELECT id FROM runs WHERE project_id = %(p)s AND task_ref = %(t)s)) "
+                "ORDER BY id DESC LIMIT %(n)s", {"p": p["id"], "t": task_ref, "n": limit}).fetchall()
+            return {"project": {k: p[k] for k in ("key", "name", "kind", "repo_url")}, "task_ref": task_ref,
+                    "confirmed": confirmed, "pending": pending, "unresolved_failures": unresolved,
+                    "unresolved_total": unresolved_total, "resolved_failures": resolved, "runs": runs,
+                    "recent_events": recent}
+
+    def search(self, query: str, project: str | None = None, limit: int = 20) -> list[dict]:
+        """작업 공간 안의 모든 프로젝트에서 단어를 모두 포함하는 기록을 찾는다."""
+        words = query.split()
+        if not words:
+            raise StoreError("INVALID", "검색어가 필요합니다.")
+        likes = ["%" + w.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%" for w in words]
+        with self._tx() as cur:
+            ws = self._workspace(cur)
+            pid = self._project(cur, project)["id"] if project else None
+            return cur.execute(
+                "SELECT p.key AS project, x.* FROM ("
+                " SELECT e.project_id, 'event' AS type, e.id::text AS ref, e.kind, e.title, e.detail, "
+                "  coalesce(f.state, e.outcome) AS state, e.created_at "
+                "  FROM events e LEFT JOIN failures f ON f.id = e.id WHERE e.workspace_id = %(w)s"
+                " UNION ALL"
+                " SELECT i.project_id, 'item', i.key || '@' || r.revision, i.kind, r.title, "
+                "  concat_ws(E'\\n', r.content, r.rationale), "
+                "  CASE WHEN i.confirmed_revision = r.revision THEN 'confirmed' WHEN a.decision = 'approved' THEN 'superseded' "
+                "  ELSE coalesce(a.decision, 'proposed') END, r.created_at "
+                "  FROM items i JOIN item_revisions r ON r.item_id = i.id "
+                "  LEFT JOIN approvals a ON a.item_id = r.item_id AND a.revision = r.revision WHERE i.workspace_id = %(w)s"
+                ") x JOIN projects p ON p.id = x.project_id "
+                "WHERE (%(p)s::bigint IS NULL OR x.project_id = %(p)s) "
+                "AND concat_ws(E'\\n', x.title, x.detail) ILIKE ALL (%(q)s) ORDER BY x.created_at DESC LIMIT %(n)s",
+                {"w": ws["id"], "p": pid, "q": likes, "n": max(1, min(limit, 100))}).fetchall()
+
+    def knowledge_gaps(self) -> list[dict]:
+        """개발 중 모르는 것으로 기록한 개념. Curio 학습 주제 후보다."""
+        with self._tx() as cur:
+            ws = self._workspace(cur)
+            return cur.execute(
+                "SELECT p.key AS project, e.id, e.title, e.detail, e.created_at FROM events e JOIN projects p "
+                "ON p.id = e.project_id WHERE e.workspace_id = %s AND e.kind = 'knowledge_gap' ORDER BY e.id DESC",
+                [ws["id"]]).fetchall()
+
+    def get_failure(self, project: str, failure_id: int) -> dict:
+        with self._tx() as cur:
+            p = self._project(cur, project)
+            row = cur.execute("SELECT * FROM failures WHERE project_id = %s AND id = %s", [p["id"], failure_id]).fetchone()
+            if not row:
+                raise StoreError("NOT_FOUND", f"이 프로젝트에 실패 기록 {failure_id}이 없습니다.")
+            return row
