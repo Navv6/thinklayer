@@ -9,3 +9,8 @@
 __pycache__/
 .pytest_cache/
 *.dump
+
+# studio/ build output and dependencies
+node_modules/
+engine/src/thinklayer/web/
+studio/test-results/

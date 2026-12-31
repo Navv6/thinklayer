@@ -84,6 +84,9 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--yes", action="store_true", help="명령을 확인했으며 실행에 동의")
     a.add_argument("--timeout", type=int, default=600)
     sub.add_parser("mcp", help="에이전트용 MCP 서버 실행")
+    a = sub.add_parser("studio", help="업무·실측 관리 화면 실행")
+    a.add_argument("--port", type=int, default=8787)
+    a.add_argument("--demo", action="store_true", help="둘러보기용 예시를 넣고 실행")
     return ap
 
 
@@ -128,6 +131,16 @@ def _run(args) -> int:
             print("\n".join(db.migrate(url)) or "이미 최신입니다.")
         else:
             print(db.create_agent_login(url, args.name))
+        return 0
+
+    if args.cmd == "studio":
+        from .studio import demo, web
+        actor = os.environ.get("THINKLAYER_ACTOR", getpass.getuser())
+        if args.demo:
+            studio = web.Studio(url, args.workspace, actor)
+            studio.ensure_workspace()
+            demo.load(studio)
+        web.serve(url, args.workspace, actor, args.port)
         return 0
 
     store = Store(url, args.workspace, os.environ.get("THINKLAYER_ACTOR", getpass.getuser()), "human")

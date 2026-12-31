@@ -14,6 +14,9 @@ def context_markdown(ctx: dict) -> str:
             f"- **{r['key']} v{r['revision']}** ({'폐기' if r['action'] == 'retire' else r['kind']}) {r['title']}\n"
             f"  - 내용: {r['content']}\n  - 이유: {r['rationale'] or '기록 없음'}\n"
             f"  - 현재 확정: {'v' + str(r['confirmed_revision']) if r['confirmed_revision'] else '없음'}")
+    if ctx["rejected"]:
+        section("돌려보낸 제안", ctx["rejected"], lambda r:
+                f"- **{r['key']} v{r['revision']}** {r['title']}: {r['reason'] or '이유 기록 없음'}")
     section(f"해결되지 않은 실패 ({ctx['unresolved_total']}건)", ctx["unresolved_failures"], lambda r:
             f"- **#{r['id']}** {r['title']} — {'수정함, 검증 전' if r['state'] == 'fix_unverified' else '미해결'}")
     section("최근 실행", ctx["runs"], lambda r:

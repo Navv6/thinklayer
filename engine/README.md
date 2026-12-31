@@ -74,6 +74,26 @@ thinklayer finish ai-docent 7 cancelled --summary "재부팅으로 중단"
 thinklayer gaps                                    # Curio 학습 주제 후보
 ```
 
+## Studio
+
+프로젝트와 외주를 관리하는 화면이다. Node.js 22가 있으면 화면을 빌드한 뒤 설치한다.
+
+```sh
+cd ../studio && npm ci && npm run build && cd ../engine
+uv tool install --force --reinstall .
+thinklayer db migrate
+thinklayer studio            # 터미널에 나온 링크를 브라우저에서 연다. 예시를 넣으려면 --demo
+```
+
+- 링크의 접속 키는 시작할 때마다 바뀐다. 고정하려면 `THINKLAYER_STUDIO_KEY`를 정하되 에이전트에게 넘기지 않는다.
+- 월 매출 목표와 본업 시간은 비어 있다. 설정과 일정 화면에서 직접 넣는다. 데이터베이스에만 저장된다.
+- 설정의 백업은 Studio 기록만 담는다. 전체 백업은 아래 방법을 쓴다.
+- 화면을 고칠 때는 `THINKLAYER_STUDIO_KEY`를 정해 서버를 켜고 접속 링크를 한 번 연 뒤 `studio/`에서 `npm run dev`를 실행한다.
+
+처음부터 다시 시작하려면 모든 기록이 지워지는 `docker compose down -v` 뒤에 설치 순서를 다시 따른다. 먼저 백업한다.
+
+디자인 근거와 계산 규칙은 [Studio 문서](../docs/thinklayer/05-STUDIO.md)에 있다.
+
 ## 백업과 복원
 
 ```sh
@@ -93,6 +113,11 @@ DB와 역할을 만들 수 있는 PostgreSQL 16 계정이 필요하다. 시험�
 
 ```sh
 THINKLAYER_TEST_URL="$THINKLAYER_DATABASE_URL" uv run pytest
+
+cd ../studio                 # 화면 시험. DB studio_e2e_8798을 지우고 새로 만든다
+npm ci && npm run lint && npm run build
+npx playwright install chromium
+THINKLAYER_TEST_URL="$THINKLAYER_DATABASE_URL" npm run e2e
 ```
 
 ## 한계

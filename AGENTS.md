@@ -1,8 +1,8 @@
 # ThinkLayer 저장소 작업
 
-현재 구현은 `engine/`이다. 작업 전에 [엔진 안내](engine/README.md)를 읽는다. Claude Code와 Codex는 같은 규칙을 따른다.
+현재 구현은 `engine/`과 그 화면인 `studio/`다. 작업 전에 [엔진 안내](engine/README.md)를 읽는다. Claude Code와 Codex는 같은 규칙을 따른다.
 
-- 방향은 [기획](docs/thinklayer/01-PLAN.md), 구조는 [설계](docs/thinklayer/02-DESIGN.md), 연결은 [Orca 안내](docs/thinklayer/03-ORCA.md), 남은 확인은 [검증 현황](docs/thinklayer/04-REVIEW.md)을 본다. 내용이 다르면 사용자의 최신 지시, `engine/`의 코드 순으로 우선하고 문서를 함께 고친다.
+- 방향은 [기획](docs/thinklayer/01-PLAN.md), 구조는 [설계](docs/thinklayer/02-DESIGN.md), 연결은 [Orca 안내](docs/thinklayer/03-ORCA.md), 업무 화면은 [Studio 문서](docs/thinklayer/05-STUDIO.md), 남은 확인은 [검증 현황](docs/thinklayer/04-REVIEW.md)을 본다. 내용이 다르면 사용자의 최신 지시, `engine/`의 코드 순으로 우선하고 문서를 함께 고친다.
 - 작업 배정, 에이전트 간 인계, 예약 실행은 Orca 기능을 쓴다. ThinkLayer에 다시 만들지 않는다.
 - 데이터베이스는 PostgreSQL이다. 이미 적용된 마이그레이션은 고치지 않고 `engine/src/thinklayer/migrations/`에 다음 번호로 추가한다.
 - 에이전트 계정에 승인, 확정, 이력 수정·삭제 권한을 주지 않는다. 새 테이블에는 작업 공간 격리(행 수준 보안)와 그 시험을 함께 넣는다.

@@ -292,6 +292,10 @@ class Store:
                 "LEFT JOIN approvals a ON a.item_id = r.item_id AND a.revision = r.revision "
                 "WHERE i.project_id = %s AND a.item_id IS NULL AND r.revision > coalesce(i.confirmed_revision, 0) "
                 "ORDER BY i.key, r.revision", [p["id"]]).fetchall()
+            rejected = cur.execute(
+                "SELECT i.key, i.kind, r.revision, r.title, r.content, a.reason, a.decided_at FROM approvals a "
+                "JOIN items i ON i.id = a.item_id JOIN item_revisions r ON r.item_id = a.item_id AND r.revision = a.revision "
+                "WHERE i.project_id = %s AND a.decision = 'rejected' ORDER BY a.decided_at DESC LIMIT %s", [p["id"], limit]).fetchall()
             fcols = "id, title, detail, reproduce, state, fix_title, fix_detail, created_at"
             unresolved = cur.execute(
                 f"SELECT {fcols} FROM failures WHERE project_id = %s AND state <> 'resolved' ORDER BY id DESC LIMIT %s",
@@ -312,7 +316,7 @@ class Store:
                 "AND (%(t)s::text IS NULL OR run_id IN (SELECT id FROM runs WHERE project_id = %(p)s AND task_ref = %(t)s)) "
                 "ORDER BY id DESC LIMIT %(n)s", {"p": p["id"], "t": task_ref, "n": limit}).fetchall()
             return {"project": {k: p[k] for k in ("key", "name", "kind", "repo_url")}, "task_ref": task_ref,
-                    "confirmed": confirmed, "pending": pending, "unresolved_failures": unresolved,
+                    "confirmed": confirmed, "pending": pending, "rejected": rejected, "unresolved_failures": unresolved,
                     "unresolved_total": unresolved_total, "resolved_failures": resolved, "runs": runs,
                     "recent_events": recent}
 

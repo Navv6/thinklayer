@@ -1,9 +1,10 @@
 [project]
 name = "thinklayer"
-version = "0.2.0"
+version = "0.3.0"
 description = "ThinkLayer 개발 경험 기록 엔진"
 requires-python = ">=3.12"
-dependencies = ["mcp>=2.4,<3", "psycopg[binary]>=3.3,<4"]
+dependencies = ["mcp>=2.4,<3", "psycopg[binary]>=3.3,<4", "pydantic>=2.12,<3",
+    "starlette>=1,<2", "uvicorn>=0.41,<1", "tzdata"]
 
 [project.scripts]
 thinklayer = "thinklayer.cli:main"
@@ -17,6 +18,7 @@ build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/thinklayer"]
+artifacts = ["src/thinklayer/web/**"]  # studio/에서 빌드한 화면. git에는 넣지 않는다
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
