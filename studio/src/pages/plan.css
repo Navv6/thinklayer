@@ -1,0 +1,21 @@
+.plan-review { overflow-wrap: anywhere; }
+.auto-review { border-block: 1px solid var(--line); margin-block: 1rem; padding-bottom: 1rem; }
+.auto-review details { padding-block: .65rem; border-top: 1px solid var(--line); }
+.auto-review summary { cursor: pointer; font-weight: 600; }
+.auto-review p { white-space: pre-wrap; margin-block: .6rem; }
+.plan-review .row { flex-wrap: wrap; margin-top: 1.25rem; }
+.plan-duration {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1.3fr;
+  gap: .6rem;
+  align-items: center;
+  justify-items: start;
+  padding: .75rem 0;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 740px) {
+  .plan-duration { grid-template-columns: 1fr 1fr; }
+  .plan-review .list > div { flex-wrap: wrap; }
+  .plan-review .grow { flex-basis: 100%; }
+}

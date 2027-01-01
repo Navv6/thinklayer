@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from .core import Studio
+from . import ai_review
 
 EVERY_SECONDS = 30
 FIRST_DAYS = 30                       # 처음 켤 때 거슬러 읽는 기간
@@ -273,9 +274,13 @@ class Collector:
 
     def _loop(self, stop: threading.Event) -> None:
         failed = ""
+        review = None
         while not stop.is_set():
             try:
                 self.scan()
+                if not stop.is_set() and (review is None or not review.is_alive()):
+                    review = threading.Thread(target=ai_review.scan, args=[self.s, stop], daemon=True, name="ai-review")
+                    review.start()
                 failed = ""
             except Exception as e:  # 수집이 멈춰도 화면은 계속 써야 한다
                 if failed != type(e).__name__:

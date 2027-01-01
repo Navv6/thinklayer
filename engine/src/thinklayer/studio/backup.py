@@ -90,5 +90,10 @@ def restore(s: Studio, doc: dict) -> dict:
             if run["scenario_key"] not in sim.SCENARIOS:
                 raise StoreError("INVALID", f"모르는 시나리오입니다: {run['scenario_key']}")
             sim.rebuild(cur, run)
+        # 백업 파일에 담긴 설정만으로 외부 모델 호출을 시작하지 않는다.
+        for row in cur.execute("SELECT DISTINCT run_id FROM studio.audit_log WHERE entity='ai_setting' "
+                               "AND run_id IS NOT NULL").fetchall():
+            s.audit(cur, row["run_id"], "ai_setting", row["run_id"], "restore", "복원 후 자동 검토 끔",
+                    after={"enabled": False})
         s.audit(cur, None, "settings", None, "restore", after={"exported_at": doc.get("exported_at")})
         return {"ok": True, "projects": len(doc["tables"]["projects"])}

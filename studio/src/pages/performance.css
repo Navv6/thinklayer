@@ -1,0 +1,13 @@
+.performance { margin-top: 1rem; overflow-wrap: anywhere; }
+.performance details { border-top: 1px solid var(--line); padding-block: .8rem; }
+.performance summary { display: grid; grid-template-columns: 1.3fr 1fr 1fr 1.3fr; align-items: center; cursor: pointer; gap: .6rem; }
+.performance summary b::before { content: '▸ '; }
+.performance details[open] summary b::before { content: '▾ '; }
+.performance dl { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .8rem; }
+.performance dd { margin: .3rem 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) {
+  .performance summary, .performance dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 480px) {
+  .performance summary, .performance dl { grid-template-columns: 1fr; }
+}

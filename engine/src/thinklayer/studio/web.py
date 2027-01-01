@@ -22,7 +22,7 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Route
 
 from ..store import StoreError
-from . import backup, core, demo, proposals, trace
+from . import ai_review, backup, core, demo, plan, proposals, trace
 from .collect import Collector
 from .core import KINDS, Studio, jsonable
 from .report import Report
@@ -245,6 +245,15 @@ def create_app(studio: Studio, key: str, remote_host: str | None = None) -> Star
     api("/api/projects/{id:int}", "DELETE")(lambda r, b: studio.delete_project(pid(r)))
     api("/api/projects/{id:int}/contents")(lambda r, b: studio.project_contents(pid(r)))
     tracking = "/api/runs/{id:int}/tasks/{tid:int}/trace"
+    api("/api/runs/{id:int}/plan", "POST")(lambda r, b: plan.save(studio, pid(r), plan.Forecast(**b)))
+    @api("/api/runs/{id:int}/plan/ai", "POST")
+    def configure_ai(r, b):
+        if not is_local(r):
+            raise StoreError("FORBIDDEN", "자동 검토 설정은 PC의 Studio에서 변경하세요.")
+        return ai_review.configure(studio, pid(r), ai_review.Setting(**b))
+
+    api("/api/runs/{id:int}/plan/{tid:int}", "POST")(
+        lambda r, b: plan.review(studio, pid(r), pid(r, "tid"), plan.Review(**b)))
     api(tracking)(lambda r, b: trace.trace(studio, pid(r), pid(r, "tid")))
     api(tracking, "POST")(lambda r, b: trace.trace(studio, pid(r), pid(r, "tid"), b))
     draft = "/api/runs/{id:int}/drafts/{phase}"

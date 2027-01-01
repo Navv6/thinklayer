@@ -54,6 +54,17 @@ export interface Run extends Brief {
   delivered_vday: number | null; delivered_at: string | null; baseline_run_id: number | null; source: string; retro: Record<string, string>; engine_key: string | null
 }
 export interface Detail {
+  can_review_plan: boolean
+  plan: null | {
+    ai: {
+      status: 'off' | 'waiting' | 'pending' | 'running' | 'ready' | 'insufficient' | 'error'
+      summary?: string; at?: string; error?: string
+      findings?: { task: number; verdict: 'match' | 'partial' | 'different' | 'missing' | 'unknown'; reason: string; sources: string[] }[]
+    }
+    saved_at: string; goal: string; direct: number | null; elapsed: number | null
+    tasks: { id: number; title: string; est_hours: number | null; requirement: string | null; body: string | null; acceptance: string | null }[]
+    reviews: Record<string, { verdict: 'match' | 'partial' | 'different' | 'missing'; evidence: string; artifact_id: number | null; at: string }>
+  }
   run: Run; runs: Brief[]; peers: { id: number; label: string; project_title: string }[]; metrics: Metrics; readonly: string; next: Status[]; gates: string[]; saving: Saving
   event_no: number; waiting_reply: boolean; messages: Message[]; requirements: Requirement[]; baselines: Baseline[]; changes: Change[]; tasks: Task[]; sessions: AgentSession[]; collected: Collected[]; screens: ScreenChange[]
   interventions: { id: number; kind: string; happened_at: string; minutes: number; note: string; work: boolean }[]

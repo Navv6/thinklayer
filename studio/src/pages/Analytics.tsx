@@ -6,8 +6,10 @@ import { useSession } from '../shell'
 import type { Brief, Virtual } from '../types'
 import { Bar, Empty, Loaded, Panel, Segmented } from '../ui'
 import { RateFacts } from './Home'
+import { Performance, type ProjectStats } from './Performance'
 
 interface Data {
+  performance: ProjectStats[]
   weeks: { start: string; end: string; direct: number; agent: number; cost: number }[]; categories: Record<string, number>; costs: { category: string; actual: number; estimate: number; unknown: number }[]; virtual: Virtual | null
   runs: (Brief & { direct_hours: number; hourly_krw: number | null; cost_actual: number; cost_estimate: number; cost_unknown: number; cost_count: number; interventions: Record<string, number>; work_minutes: number })[]
 }
@@ -24,7 +26,7 @@ export default function Analytics() {
       <div className="head"><h1>분석</h1>{filters.length > 1 && <Segmented label="종류" value={show} options={filters} onChange={(v) => set('show', v)} />}<input className="w" type="month" aria-label="월" value={month} onChange={(e) => e.target.value && set('month', e.target.value)} />
         <Link className="btn" to="/benchmarks">실행 비교</Link></div>
       <Loaded state={state}>{(d) => { const total = Object.values(d.categories).reduce((a, b) => a + b, 0); const max = Math.max(...Object.values(d.categories), 0); return (
-        <div className="cols2">
+        <><div className="cols2">
           <div className="stack c8">
             <Panel title="주별 작업 시간">{d.weeks.some((w) => w.direct || w.agent) ? <HoursChart rows={d.weeks.map((w) => ({ label: `${Number(w.start.slice(8))}일~`, title: `${Number(w.start.slice(5, 7))}월 ${Number(w.start.slice(8))}일~${Number(w.end.slice(8))}일`, direct: w.direct, agent: w.agent }))} /> : <Empty>이 달에 기록한 시간이 없습니다.</Empty>}</Panel>
             <Panel title="이 달에 끝난 실행">{d.runs.length ? <table className="cards"><thead><tr><th>프로젝트</th><th>결과</th><th className="n">직접 / 목표</th><th className="n">시간당 매출</th><th className="n">비용</th><th className="n">개입</th></tr></thead><tbody>{d.runs.map((r) => (
@@ -36,7 +38,7 @@ export default function Analytics() {
             <Panel title={`직접시간 ${hrs(total)}`}>{total ? <div className="stack" style={{ gap: 10 }}>{Object.entries(d.categories).sort((a, b) => b[1] - a[1]).map(([k, v]) => <div key={k} className="tight" style={{ gap: 4 }}><div className="row" style={{ justifyContent: 'space-between' }}><span>{CATEGORY[k]}</span><span className="num">{hrs(v)}</span></div><Bar value={v} max={max} label={`${CATEGORY[k]} ${hrs(v)}`} /></div>)}</div> : <Empty>기록이 없습니다.</Empty>}</Panel>
             <Panel title="비용" aside={show === 'real' && <Link className="link" to={`/costs?month=${month}`}>명세서</Link>}><div className="scroll"><table><thead><tr><th>종류</th><th className="n">실제</th><th className="n">추정</th><th className="n">미확인</th></tr></thead><tbody>{d.costs.map((c) => <tr key={c.category}><td>{COST[c.category]}</td><td className="n">{won(c.actual)}</td><td className="n">{won(c.estimate)}</td><td className="n">{c.unknown}건</td></tr>)}</tbody></table></div></Panel>
           </div>
-        </div>) }}</Loaded>
+        </div><Performance projects={d.performance} /></>) }}</Loaded>
     </>
   )
 }

@@ -6,11 +6,12 @@ from tempfile import TemporaryDirectory
 from starlette.testclient import TestClient
 
 from thinklayer.store import Store
+from thinklayer.studio import ai_review
 from thinklayer.studio.core import Studio
 from thinklayer.studio.web import create_app
 
 
-def test_trace(urls):
+def test_trace(urls, monkeypatch):
     owner, agent = urls
     s = Studio(owner, "trace-test", "human")
     s.ensure_workspace()
@@ -27,6 +28,9 @@ def test_trace(urls):
         return f"{tasks}/{tid}/trace"
 
     path = new()
+    plan_path = f"/api/runs/{rid}/plan"
+    assert c.post(plan_path, json={}).is_success
+    assert c.post(plan_path + "/ai", json={"enabled": True}).is_success
     def attach(n, prev=None):
         attempt = worker.start_run("library", "합계", "task-1", f"dispatch-{n}", continues_run_id=prev)["id"]
         return dict(action="attach", project="library", attempt=attempt, requirement="report", revision=1, seconds=600, budget=100)
@@ -56,6 +60,17 @@ def test_trace(urls):
         assert artifact.read_text().strip()=="6"
         worker.record_event("library","verification","합계 6 확인",run_id=b,outcome="passed",data={"artifact":artifact.name})
         worker.finish_run("library",b,"succeeded","합계 6")
+        # 사람이 시도를 정산하기 전에도 검증을 읽되, 작업 완료 권한은 갖지 않는다.
+        def assess(payload):
+            assert "sum.txt" in payload and f"attempt:{b}" in payload
+            return ai_review.Assessment(summary="합계 확인", findings=[
+                ai_review.Finding(task=int(path.split("/")[-2]), verdict="match",
+                                  reason="합계 6", sources=[f"attempt:{b}"])])
+        monkeypatch.setattr(ai_review, "infer", assess)
+        ai_review.process(s, rid)
+        with s.tx() as cur:
+            result = ai_review.latest(cur, rid, "ai_assessment")["after"]
+            assert result["status"] == "ready" and result["findings"][0]["verdict"] == "match"
         apply = dict(action="apply",attempt=b,cost=91)
         assert c.post(path,json=apply).status_code == 409
         apply["cost"]=90

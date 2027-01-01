@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 from ..store import REVIEW, StoreError
+from . import ai_review, performance, plan
 from .core import CLOSED, DEFAULTS, NEXT, PASSED, Studio, jsonable
 
 SEOUL = ZoneInfo(DEFAULTS["timezone"])
@@ -284,7 +285,8 @@ class Report:
     def project(self, project_id: int, run_id: int | None) -> dict:
         with self.s.tx() as cur:
             runs = [r for r in self._runs(cur, "any") if r["project_id"] == project_id]
-            if not runs:
+            if not runs or not cur.execute("SELECT 1 FROM studio.projects WHERE id=%s AND workspace_id=%s",
+                                           [project_id, self.s.ws(cur)]).fetchone():
                 raise StoreError("NOT_FOUND", "프로젝트가 없습니다.")
             run = next((r for r in runs if r["id"] == run_id), runs[0])
             week, rid = self._week(cur), run["id"]
@@ -303,7 +305,13 @@ class Report:
                                 "WHERE r.task_key = %s AND r.id <> %s AND NOT r.is_demo ORDER BY r.id", [run["task_key"], rid]).fetchall()
             readonly = ("데모는 읽기 전용입니다." if run["is_demo"] else
                         "모의 외주 실험이 꺼져 있습니다." if run["kind"] == "simulation" and not sim_on else
-                        "일시정지 중입니다." if run["paused"] else "끝난 실행입니다." if run["status"] in CLOSED else "")
+                        "일시정지 중입니다." if run["paused"] else "")
+            can_review_plan = not readonly
+            initial = plan.read(cur, rid)
+            if initial:
+                initial["ai"] = ai_review.state(cur, rid, run, initial)[0]
+            if not readonly and run["status"] in CLOSED:
+                readonly = "끝난 실행입니다."
             return {
                 "run": run, "runs": [self._brief(r) for r in runs], "peers": peers, "metrics": m[rid], "readonly": readonly,
                 "next": [] if readonly and run["status"] != "accepted" else NEXT.get(run["kind"], {}).get(run["status"], ()),
@@ -322,6 +330,7 @@ class Report:
                 "evaluations": rows("evaluations", order="id DESC"), "reviews": rows("reviews", order="id DESC"),
                 "times": rows("time_entries", order="started_at DESC"),
                 "holds": [h["kind"] for h in rows("holds") if h["ended_at"] is None],
+                "plan": initial, "can_review_plan": can_review_plan,
                 "activity": rows("audit_log", order="id DESC LIMIT 60"),
                 "scenario": self._public(run),
             }
@@ -462,7 +471,8 @@ class Report:
         with self.s.tx() as cur:
             self.s.post_fixed(cur)
             week, settings = self._week(cur), self.s.settings(cur)
-            runs = self._runs(cur, show)
+            owned = {r["id"] for r in cur.execute("SELECT id FROM studio.projects WHERE workspace_id=%s", [self.s.ws(cur)])}
+            runs = [r for r in self._runs(cur, show) if r["project_id"] in owned]
             ids, m = {r["id"] for r in runs}, self.metrics(cur, runs, week)
             demo = show == "demo"
             entries = [e for e in self._all(cur, "time_entries") if e["is_demo"] == demo and (e["run_id"] in ids or (e["run_id"] is None and show in ("real", "demo")))]
@@ -484,6 +494,7 @@ class Report:
                           "unknown": sum(c["amount_krw"] is None for c in costs if c["category"] == k)} for k in ("subscription", "metered", "infra", "other")]
             ended = [r for r in runs if r["ended_at"] and a <= r["ended_at"] < b]
             return {
+                "performance": performance.projects(cur, runs, m),
                 "month": month, "weeks": weeks, "categories": {k: hours(v) for k, v in cats.items() if v}, "costs": cost_rows,
                 "virtual": self._virtual(cur, runs, settings, week, month) if show in ("simulation", "demo") else None,
                 "runs": [{**self._brief(r), **{k: m[r["id"]][k] for k in ("direct_hours", "hourly_krw", "cost_actual", "cost_estimate", "cost_unknown", "cost_count",

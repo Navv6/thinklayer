@@ -1,6 +1,6 @@
 [project]
 name = "thinklayer"
-version = "0.3.0"
+version = "0.4.0"
 description = "ThinkLayer 개발 경험 기록 엔진"
 requires-python = ">=3.12"
 dependencies = ["mcp>=2.4,<3", "psycopg[binary]>=3.3,<4", "pydantic>=2.12,<3",

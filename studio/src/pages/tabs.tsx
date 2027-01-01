@@ -1,4 +1,5 @@
 import { Trace } from './Trace'
+import { PlanComparison } from './PlanComparison'
 import { AlertTriangle, ArrowRight, Check, Download, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
@@ -90,6 +91,7 @@ export function PlanTab({ d }: P) {
   const fix = (v: Values) => ({ ...link(v), depends_on: v.depends_on ? Number(v.depends_on) : null })
   const left = d.tasks.filter((t) => t.status !== 'done')
   return (
+    <div className="stack">
     <Panel title={`작업 ${d.metrics.tasks_done} / ${d.metrics.tasks_total}`} aside={!d.readonly && <FormButton className="btn small" label="작업 추가" title="작업 추가" fields={() => fields()} onSubmit={(v) => send('POST', `${base}/tasks`, fix(v))} />}>
       {left.length > 0 && <p className="sub">남은 예상 {hrs(left.reduce((a, t) => a + (t.est_hours ?? 0), 0))}{left.some((t) => t.est_hours == null) && `, 예상 시간 없는 작업 ${left.filter((t) => t.est_hours == null).length}개`}</p>}
       {d.tasks.length ? <div className="list">{d.tasks.map((t) => <div key={t.id}><span className="grow"><b>{t.title}</b><small>{t.assignee}{t.est_hours != null && `, 예상 ${hrs(t.est_hours)}`}{t.due_date && `, 기한 ${day(t.due_date)}`}{t.depends_on && `, 먼저: ${d.tasks.find((x) => x.id === t.depends_on)?.title}`}</small>{t.blocked_reason && <small className="sub">{t.blocked_reason}</small>}
@@ -97,6 +99,8 @@ export function PlanTab({ d }: P) {
         <Chip tone={t.status === 'blocked' ? 'warn' : t.status === 'done' ? 'ok' : t.status === 'doing' ? 'info' : 'mute'} icon={t.status === 'blocked' ? <AlertTriangle size={13} /> : t.status === 'done' ? <Check size={13} /> : undefined}>{TASK[t.status]}</Chip>
         {!d.readonly && <FormButton className="btn small" label="수정" title="작업 수정" fields={() => fields(t)} onSubmit={(v) => send('PATCH', `/tasks/${t.id}`, fix(v))} />}</div>)}</div> : <Empty>할 일과 예상 시간을 적으면 일정에서 남은 가용시간과 비교합니다.</Empty>}
     </Panel>
+    <PlanComparison d={d} />
+    </div>
   )
 }
 

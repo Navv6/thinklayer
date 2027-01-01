@@ -97,6 +97,16 @@ uv tool install --force --reinstall .
 
 `migrations/`에 새 파일이 있으면 3절의 앞 세 줄을 실행한 뒤 `thinklayer db migrate`를 실행한다.
 
+실행 중인 MCP가 설치 폴더를 사용하면 Windows에서 `Scripts` 삭제가 거부되어 설치가 중단될 수 있다. 기존 uv 도구의 Python이 남아 있으면 `engine`에서 같은 환경에 다시 설치한다. 이미 실행 중인 서버는 다음 시작부터 새 코드를 읽는다.
+
+```powershell
+$toolPython = Join-Path (uv tool dir) 'thinklayer\Scripts\python.exe'
+uv pip install --python $toolPython .
+uv pip check --python $toolPython
+uv tool list
+thinklayer studio --help
+```
+
 ## 주의
 
 - `THINKLAYER_DATABASE_URL`을 Windows 환경 변수에 영구 저장하거나 Orca에 넣지 않는다.

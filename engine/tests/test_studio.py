@@ -12,6 +12,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from thinklayer.store import Store
+from thinklayer.studio import ai_review
 from thinklayer.studio import ext001
 from thinklayer.studio.core import Studio
 from thinklayer.studio.report import SEOUL, Week, subtract, to_csv
@@ -64,6 +65,91 @@ def ext(api, **kw):
 
 def detail(api, ref):
     return api.get(f"/projects/{ref['project_id']}?run={ref['run_id']}")
+
+
+def test_implementation_plan(api):
+    ref = internal(api, goal="원래 목표")
+    base = f"/runs/{ref['run_id']}"
+    path = base + "/plan"
+    assert detail(api, ref)["plan"] is None
+    api.post(path, {}, 422)
+    req = api.post(base + "/requirements", {"title": "내보내기", "acceptance": "한글 보존"})
+    task = api.post(base + "/tasks", {"title": "CSV", "est_hours": 2, "requirement_id": req["id"]})
+    api.post(path, {"direct": -1}, 422)
+    api.post(path, {"direct": 2, "elapsed": 4})
+    api.post(path, {}, 409)
+    api.patch(f"/tasks/{task['id']}", {"title": "엑셀", "est_hours": 3, "status": "done"})
+    api.patch(f"/requirements/{req['id']}", {"acceptance": "수정"})
+    extra = api.post(base + "/tasks", {"title": "추가"})
+    plan = detail(api, ref)["plan"]
+    assert plan["direct"] == 2 and plan["elapsed"] == 4 and plan["reviews"] == {}
+    assert len(plan["tasks"]) == 1 and plan["tasks"][0]["title"] == "CSV"
+    assert plan["tasks"][0]["acceptance"] == "한글 보존"
+    review = f"{path}/{task['id']}"
+    api.post(review, {"verdict": "match", "evidence": "  "}, 422)
+    body = {"verdict": "partial", "evidence": "한글 깨짐"}
+    api.post(f"{path}/{extra['id']}", body, 422)
+    artifact = {"name": "파일", "kind": "reference", "content": "결과.csv"}
+    other = internal(api, "다른 실행")
+    foreign = api.post(f"/runs/{other['run_id']}/artifacts", artifact)
+    api.post(review, {**body, "artifact_id": foreign["id"]}, 422)
+    own = api.post(base + "/artifacts", artifact)
+    api.post(review, {**body, "artifact_id": own["id"]})
+    assert detail(api, ref)["plan"]["reviews"][str(task["id"])]["artifact_id"] == own["id"]
+    api.post(review, {"verdict": "match", "evidence": "수정 후 확인"})
+    assert detail(api, ref)["plan"]["reviews"][str(task["id"])]["verdict"] == "match"
+
+
+def test_automatic_review(api, monkeypatch):
+    ref = internal(api)
+    base = f"/runs/{ref['run_id']}"
+    config = base + "/plan/ai"
+    api.post(config, {"enabled": True}, 422)
+    tid = api.post(base + "/tasks", {"title": "합계"})["id"]
+    api.post(base + "/plan")
+    calls = []
+
+    def infer(payload):
+        calls.append(payload)
+        return ai_review.Assessment(summary="요약", findings=[
+            ai_review.Finding(task=tid, verdict="match", reason="합계 확인", sources=[source])])
+
+    monkeypatch.setattr(ai_review, "infer", infer)
+    def state():
+        return detail(api, ref)["plan"]["ai"]
+
+    assert state()["status"] == "off"
+    api.post(config, {"enabled": True})
+    assert state()["status"] == "waiting"
+    api.patch(f"/tasks/{tid}", {"status": "done"})
+    ai_review.scan(api.studio)
+    assert state()["status"] == "insufficient" and not calls
+    art = api.post(base + "/artifacts", {"kind": "reference", "name": "합계", "content": "file.csv"})
+    source = f"artifact:{art['id']}"
+    ai_review.scan(api.studio)
+    assert state()["findings"][0]["verdict"] == "unknown"
+    source = f"test:{check(api, ref['run_id'])}"
+    assert state()["status"] == "pending"
+    ai_review.scan(api.studio)
+    ai_review.scan(api.studio)
+    assert len(calls) == 2 and state()["findings"][0]["verdict"] == "match"
+    assert detail(api, ref)["plan"]["reviews"] == {}
+    saved = api.get("/backup")
+    api.post(base + "/artifacts", {"kind": "csv", "name": "합계", "content": "password=secret"})
+    source = "test:999999"
+    ai_review.scan(api.studio)
+    assert state()["status"] == "error" and "secret" not in calls[-1]
+    api.post(config, {"enabled": True})
+
+    def changing(payload):
+        api.post(config, {"enabled": False})
+        return infer(payload)
+
+    monkeypatch.setattr(ai_review, "infer", changing)
+    ai_review.scan(api.studio)
+    assert state()["status"] == "off"
+    api.post("/restore", saved)
+    assert state()["status"] == "off"
 
 
 def spend(api, run_id, hours, days_ago):
@@ -124,6 +210,43 @@ def finish(api, ref, req=None):
 
 
 # --- 1. 일반 프로젝트는 실험 모듈 없이 끝까지 간다 ---
+
+def test_project_performance_across_runs(api, monkeypatch):
+    a = internal(api)
+    b = api.post(f"/runs/{a['run_id']}/replicate", {"label": "두 번째", "env": "B"})
+    other = internal(api, "별도 프로젝트")
+    for ref in (a, b, other):
+        rid = ref["run_id"]
+        path = f"/runs/{rid}"
+        tid = api.post(path + "/tasks", {"title": "검증", "status": "done"})["id"]
+        api.post(path + "/plan")
+        api.post(path + "/status", {"to": "develop"})
+        if ref == b:
+            api.post(path + "/interventions", {"kind": "recovery", "minutes": 12,
+                                               "happened_at": datetime.now(UTC).isoformat()})
+            end = datetime.now(UTC) - timedelta(days=1)
+            api.post("/time", {"run_id": rid, "category": "rework", "started_at": (end - timedelta(hours=1)).isoformat(),
+                               "ended_at": end.isoformat(), "reason": "재작업"})
+        api.post(path + "/status", {"to": "verify"})
+        test_id = check(api, rid)
+        api.post(path + "/status", {"to": "done"})
+        if ref == other:
+            continue
+        api.post(path + "/plan/ai", {"enabled": True})
+        monkeypatch.setattr(ai_review, "infer", lambda _: ai_review.Assessment(
+            summary="검토", findings=[ai_review.Finding(task=tid, verdict="match", reason="확인", sources=[f"test:{test_id}"])]))
+        ai_review.process(api.studio, rid)
+        api.post(path + "/plan/ai", {"enabled": False})
+        api.post(path + f"/plan/{tid}", {"verdict": "match" if ref == a else "partial", "evidence": "대조"})
+    data = api.get("/analytics?month=2000-01&show=internal")
+    assert not data["runs"]
+    groups = {g["project_id"]: g for g in data["performance"]}
+    g = groups[a["project_id"]]
+    assert [h["id"] for h in g["history"]] == [b["run_id"], a["run_id"]]
+    assert g["totals"] == dict(planned=2, assessed=2, tasks=2, evaluated=2, matches=2, unknown=0,
+                               compared=2, agreed=1, rework=1, clean=1, touches=1, minutes=12, passed=2)
+    assert groups[other["project_id"]]["totals"]["evaluated"] == 0
+
 
 def test_internal_project_end_to_end(api):
     ref = internal(api)
