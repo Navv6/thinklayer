@@ -3,7 +3,7 @@ export type Kind = 'internal' | 'simulation' | 'live'
 
 export interface Settings { simulation_enabled: boolean; hint_dismissed: boolean; monthly_target_krw: number | null; budget_krw: number | null }
 export interface Timer { id: number; run_id: number | null; project_id: number | null; category: string; started_at: string; project_title: string | null }
-export interface Session { settings: Settings; timer: Timer | null; now: string; inbox_count: number; has_demo: boolean }
+export interface Session { settings: Settings; timer: Timer | null; now: string; inbox_count: number; has_demo: boolean; phone_url: string | null }
 
 export interface Brief {
   id: number; project_id: number; project_title: string; goal: string; kind: Kind; label: string; env: string; status: Status; paused: boolean

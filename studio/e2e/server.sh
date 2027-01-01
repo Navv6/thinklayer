@@ -16,4 +16,4 @@ print(make_conninfo(**{**conninfo_to_dict(url), "dbname": db}))
 PY
 )
 uv run thinklayer db migrate
-exec uv run thinklayer studio --port "$STUDIO_PORT"
+exec uv run thinklayer studio --port "$STUDIO_PORT" --tailscale-host laptop.tail1234.ts.net

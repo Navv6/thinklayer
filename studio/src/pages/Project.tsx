@@ -5,9 +5,10 @@ import { CLOSED, day, dayTime, activity, ENV, FLOW, hrs, STATUS, won } from '../
 import { RunningTimer, StartTimer, useSession } from '../shell'
 import type { Detail, Status } from '../types'
 import { Act, Chip, Empty, FormButton, Loaded, Panel, Risk, StatusChip } from '../ui'
+import Drafts from './Drafts'
 import { BuildTab, ChatTab, DecisionsTab, DeliveryTab, PlanTab, ProfitTab, RequirementsTab, RetroTab, TestsTab } from './tabs'
 
-const TABS: [string, string][] = [['overview', '개요'], ['requirements', '요구사항'], ['chat', '대화'], ['plan', '계획'], ['develop', '개발'], ['decisions', '결정'], ['tests', '테스트'], ['delivery', '납품'], ['profit', '수익성'], ['retro', '회고']]
+const TABS: [string, string][] = [['overview', '개요'], ['drafts', '외주 초안'], ['requirements', '요구사항'], ['chat', '대화'], ['plan', '계획'], ['develop', '개발'], ['decisions', '결정'], ['tests', '테스트'], ['delivery', '납품'], ['profit', '수익성'], ['retro', '회고']]
 const GO: Partial<Record<Status, string>> = { proposal: '제안 단계로', agreed: '요구사항과 금액 합의', develop: '개발 시작', verify: '검수로 보내기', done: '완료', deliver: '납품', retro: '회고로' }
 
 export default function Project() {
@@ -21,10 +22,11 @@ function View({ d, tab }: { d: Detail; tab: string }) {
   const go = useNavigate()
   const { timer } = useSession()
   const { run } = d
-  const tabs = TABS.filter(([k]) => (k !== 'chat' || d.messages.length > 0 || run.kind !== 'internal' || !d.readonly)).map(([k, n]) => [k, k === 'profit' && run.kind === 'internal' ? '시간과 비용' : n] as const)
+  const canDraft = run.kind === 'internal' && !run.is_demo
+  const tabs = TABS.filter(([k]) => k !== 'drafts' || canDraft).filter(([k]) => (k !== 'chat' || d.messages.length > 0 || run.kind !== 'internal' || !d.readonly)).map(([k, n]) => [k, k === 'profit' && run.kind === 'internal' ? '시간과 비용' : n] as const)
   const href = (t: string) => `/projects/${run.project_id}?run=${run.id}&tab=${t}`
   const base = `/runs/${run.id}`
-  const View = { requirements: RequirementsTab, chat: ChatTab, plan: PlanTab, develop: BuildTab, decisions: DecisionsTab, tests: TestsTab, delivery: DeliveryTab, profit: ProfitTab, retro: RetroTab }[tab]
+  const View = { drafts: canDraft ? Drafts : undefined, requirements: RequirementsTab, chat: ChatTab, plan: PlanTab, develop: BuildTab, decisions: DecisionsTab, tests: TestsTab, delivery: DeliveryTab, profit: ProfitTab, retro: RetroTab }[tab]
   const forward = d.next.filter((s) => !['stopped', 'lost'].includes(s) && !(s === 'develop' && ['verify', 'deliver'].includes(run.status)))
   const back = d.next.includes('develop') && ['verify', 'deliver'].includes(run.status)
   const hold = (kind: string, on: boolean) => send('POST', `${base}/hold`, { kind, on })

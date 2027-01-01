@@ -54,6 +54,25 @@ class Store:
             raise StoreError("NOT_FOUND", f"작업 공간 '{self.workspace}'에 프로젝트 '{key}'가 없습니다.")
         return row
 
+    def submit_studio_draft(self, submission) -> dict:
+        from psycopg.types.json import Jsonb
+        from .redact import redact
+
+        data = submission.model_dump()
+        if redact(data) != data or any(chr(0) in v for v in (submission.source, submission.origin, submission.draft)):
+            raise StoreError("INVALID", "민감한 값이나 잘못된 문자를 제거하세요.")
+        analysis = data["analysis"]
+        if any(q not in submission.source for q in analysis["evidence"]):
+            raise StoreError("INVALID", "직접 인용이 원문과 일치하지 않습니다.")
+        with self._tx() as cur:
+            code = cur.execute(
+                "SELECT public.submit_studio_draft(%s,%s,%s,%s,%s,%s,%s,%s) AS code",
+                [submission.project_id, submission.run_id, submission.phase, submission.expected_version,
+                 submission.source, submission.origin, Jsonb(analysis), submission.draft]).fetchone()["code"]
+            if code != "OK":
+                raise StoreError(code, "대상, 등록 허용, 원문과 버전을 확인하세요. 기존 초안은 교체할 수 없습니다.")
+        return {"run_id": submission.run_id, "phase": submission.phase, "version": submission.expected_version + 1}
+
     def _require_human(self) -> None:
         if self.actor_kind != "human":
             raise StoreError("FORBIDDEN", "사람만 할 수 있는 작업입니다.")

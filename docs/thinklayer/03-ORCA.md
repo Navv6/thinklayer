@@ -46,7 +46,13 @@ task_ref를 `handoff-2`로 바꾸고 순서를 반대로 한다.
 thinklayer check-handoff thinklayer handoff-2
 ```
 
-## 4. 휴대폰과 재부팅
+## 4. 한도 도달 시 자동 인계
+
+Orca의 **Hand Off to Agent**는 사람이 눌러야 한다. 한도에 걸린 에이전트의 작업을 자동으로 넘기려면 [한도 자동 인계 플러그인](../../orca-plugins/limit-handoff/README.md)을 켠다. Claude Code와 Codex는 서로 넘기고, 다른 에이전트는 플러그인 설정의 순서에 넣으면 이어받는다.
+
+한도에 걸린 에이전트는 `finish_run`을 부를 수 없어 실행이 `running`으로 남는다. 이어받은 에이전트는 그 실행을 `continues_run_id`로 연결한다. 따라서 `check-handoff`의 통과 조건인 `handed_off`에는 해당하지 않는다.
+
+## 5. 휴대폰과 재부팅
 
 - Orca 휴대폰 앱에서 새 작업을 지시하고 `thinklayer context thinklayer`에 기록되는지 본다.
 - 재부팅하면 실행 중이던 에이전트는 종료된다. DB가 다시 켜졌는지 확인하고, `running`으로 남은 실행은 `thinklayer finish`로 닫는다.

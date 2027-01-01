@@ -31,18 +31,40 @@ export async function send<T = unknown>(method: string, path: string, body?: unk
 export function useApi<T>(path: string | null) {
   const [state, set] = useState<{ path: string | null; data?: T; error?: ApiError }>({ path })
   const seq = useRef(0)
+  const pending = useRef(false)
   const load = useCallback(() => {
     if (!path) return
     const n = ++seq.current
+    pending.current = true
     api<T>('GET', path).then(
       (data) => n === seq.current && set({ path, data }),
       (error: ApiError) => n === seq.current && set((s) => ({ path, data: s.path === path ? s.data : undefined, error })),
-    )
+    ).finally(() => { if (n === seq.current) pending.current = false })
   }, [path])
   useEffect(() => {
     load()
     listeners.add(load)
     return () => void listeners.delete(load)
   }, [load])
+  useEffect(() => {
+    // 다른 기기에서 저장한 작업을 조회한다. 입력 문서와 설정은 자동으로 교체하지 않는다.
+    if (!path || !/^\/(home|projects(\/\d+)?|runs\/\d+\/tasks\/\d+\/trace)(\?|$)/.test(path)) return
+    const sync = () => {
+      if (document.hidden || pending.current || document.querySelector('dialog[open]')) return
+      if (/^\/projects\/\d+/.test(path)) {
+        const tab = new URLSearchParams(location.search).get('tab') ?? 'overview'
+        if (!['overview', 'plan', 'develop', 'tests'].includes(tab)) return
+      }
+      load()
+    }
+    const timer = window.setInterval(sync, 10000)
+    document.addEventListener('visibilitychange', sync)
+    window.addEventListener('online', sync)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', sync)
+      window.removeEventListener('online', sync)
+    }
+  }, [path, load])
   return { data: state.path === path ? state.data : undefined, error: state.path === path ? state.error : undefined, reload: load }
 }

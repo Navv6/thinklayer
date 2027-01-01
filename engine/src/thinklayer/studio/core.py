@@ -534,6 +534,12 @@ class Studio:
             if not old:
                 raise StoreError("NOT_FOUND", "기록이 없습니다.")
             self.editable(cur, old["run_id"], closed_ok=kind in AFTER_CLOSE)
+            if kind == "tasks":
+                old = cur.execute("SELECT * FROM studio.tasks WHERE id=%s FOR UPDATE", [row_id]).fetchone()
+                trace = cur.execute("SELECT action FROM studio.audit_log WHERE entity='orca_attempt' AND entity_id=%s "
+                                    "AND run_id=%s ORDER BY id DESC LIMIT 1", [row_id, old["run_id"]]).fetchone()
+                if trace and trace["action"] == "attach":
+                    raise StoreError("CONFLICT", "연결된 실행을 먼저 정산하세요.")
             merged = model.model_validate({**{k: old[k] for k in model.model_fields}, **changes})
             v = redact(merged.model_dump())
             self._own(cur, old["run_id"], v)

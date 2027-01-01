@@ -35,7 +35,7 @@ export const RESULT: Record<string, string> = { done: '완료', interrupted: '�
 export const TOUCH: Record<string, string> = { approval: '승인', question: '질문', recovery: '복구' }
 export const BLOCK: Record<string, string> = { available: '작업 가능', work: '본업', sleep: '수면', exercise: '운동', personal: '개인 일정' }
 export const DOW = ['월', '화', '수', '목', '금', '토', '일']
-const ENTITY: Record<string, string> = { run: '실행', requirements: '요구사항', tasks: '작업', sessions: '에이전트 세션', interventions: '개입', decisions: '결정', costs: '비용', tests: '검증', changes: '변경 요청', artifacts: '산출물', evaluations: '채점', time: '시간', settings: '설정' }
+const ENTITY: Record<string, string> = { proposal_draft: '외주 초안', run: '실행', requirements: '요구사항', tasks: '작업', sessions: '에이전트 세션', interventions: '개입', decisions: '결정', costs: '비용', tests: '검증', changes: '변경 요청', artifacts: '산출물', evaluations: '채점', time: '시간', settings: '설정' }
 const ACTION: Record<string, string> = {
   create: '추가', update: '수정', status: '상태 변경', accept: '인수', pass: '통과', fail: '실패', stop: '종료', manual: '직접 추가', hold: '보류', reject: '거절', reopen: '다시 열기', quote: '견적 저장',
   agree: '합의 요청', agreed: '합의', expired: '기한 지남', replicate: '재실험 생성', unblind: '해설 열람', paused_on: '일시정지', paused_off: '재개', customer_wait_on: '고객 대기 시작', customer_wait_off: '고객 대기 종료',

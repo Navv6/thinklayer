@@ -8,6 +8,7 @@ from typing import Any, Literal
 from mcp.server.mcpserver import Context, MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
 
+from .studio.proposals import Submission
 from .db import assert_agent_role
 from .store import Store, StoreError
 
@@ -40,6 +41,13 @@ def build_server(base: Store) -> MCPServer:
             return json.dumps(getattr(store, method)(*args), ensure_ascii=False, default=str)
         except StoreError as e:
             raise ToolError(str(e)) from e
+
+    @server.tool()
+    def submit_studio_draft(ctx: Context, submission: Submission) -> str:
+        """사용자가 명시적으로 요청한 경우에만 Studio에서 허용한 초안을 한 번 등록한다.
+        Studio 프로젝트·실행 번호와 단계(bid 수주 전, delivery 수주 후), 버전, 저장된 원문과 출처를 정확히 지정한다.
+        evidence는 원문 직접 인용 배열이다. draft는 사람이 검토할 문안이며 발송하거나 계약을 확정하지 않는다."""
+        return call(ctx, "submit_studio_draft", submission)
 
     @server.tool()
     def list_projects(ctx: Context) -> str:

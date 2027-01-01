@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowRight, CircleAlert, Inbox } from 'lucide-react'
+import { AlertTriangle, ArrowRight, CalendarCheck, CircleAlert, Inbox, type LucideIcon } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { send, useApi } from '../api'
@@ -6,11 +6,11 @@ import { HoursChart, Spark } from '../charts'
 import { day, hrs, minutes, RESULT, signedHrs, won, ymd } from '../format'
 import { StartTimer, useSession } from '../shell'
 import type { AgentSession, Day, InboxItem, Point, ProjectRow, Task, Virtual } from '../types'
-import { Act, Bar, Empty, Loaded, Panel, Risk, Segmented, StatusChip, useNarrow } from '../ui'
+import { Act, Bar, Empty, Loaded, Panel, Risk, Segmented, StatusChip } from '../ui'
 
 interface HomeData {
   days: Point[]; direct_hours: number; agent_hours: number; saved_hours: number | null; saved_count: number; available_hours: number; available_set: boolean
-  cost_actual: number; cost_estimate: number; cost_unknown: number; cost_count: number; budget_krw: number | null; virtual: Virtual | null; projects: ProjectRow[]; inbox: InboxItem[]
+  cost_actual: number; cost_estimate: number; cost_unknown: number; cost_count: number; month_cost: number; budget_krw: number | null; virtual: Virtual | null; projects: ProjectRow[]; inbox: InboxItem[]
   today: Day; tasks: (Task & { project_title: string; project_id: number })[]; blocked: (Task & { project_title: string; project_id: number })[]
   failures: { id: number; title: string; actual: string; created_at: string; run_id: number; project_id: number; project_title: string }[]; nights: AgentSession[]
 }
@@ -31,25 +31,25 @@ export default function Home() {
   const filters: [string, string][] = [['real', '전체'], ...(settings.simulation_enabled ? [['internal', '일반'], ['simulation', '모의 외주']] as [string, string][] : []), ...(has_demo ? [['demo', '데모']] as [string, string][] : [])]
   return (
     <>
-      <div className="head"><div className="tight"><h1>{new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</h1>{state.data && <Link className="today" to="/calendar">{todayLine(state.data.today)}</Link>}</div>
+      <div className="head home-head"><div className="tight"><h1>{new Intl.DateTimeFormat('ko-KR', { timeZone: 'Asia/Seoul', month: 'long', day: 'numeric', weekday: 'long' }).format(new Date())}</h1>{state.data && <Link className="today" to="/calendar">{todayLine(state.data.today)}</Link>}</div>
         {filters.length > 1 && <Segmented label="보여줄 기록" value={show} options={filters} onChange={(v) => set('show', v)} />}
         <Segmented label="기간" value={period} options={PERIOD} onChange={(v) => set('period', v)} /></div>
-      {show === 'demo' && <p className="notice sim"><CircleAlert size={18} /><span>화면을 둘러보기 위한 예시입니다. 실제 통계에 더하지 않습니다.</span></p>}
+      {show === 'demo' && <p className="notice sim home-demo"><CircleAlert size={18} /><span><b>데모</b>　화면을 둘러보기 위한 예시입니다. 실제 통계에 더하지 않습니다.</span></p>}
+      <Loaded state={state}>{(d) => <Body d={d} show={show} period={PERIOD.find((p) => p[0] === period)![1]} />}</Loaded>
       {!settings.simulation_enabled && !settings.hint_dismissed && (
-        <div className="notice"><span>가상 고객과 외주 전 과정을 연습하려면 설정에서 모의 외주 실험을 켤 수 있습니다.</span>
+        <div className="notice home-hint"><span>가상 고객과 외주 전 과정을 연습하려면 설정에서 모의 외주 실험을 켤 수 있습니다.</span>
           <Link className="btn small" to="/settings">설정 열기</Link><Act className="btn small" run={() => send('PATCH', '/settings', { hint_dismissed: true })}>닫기</Act></div>
       )}
-      <Loaded state={state}>{(d) => <Body d={d} show={show} period={PERIOD.find((p) => p[0] === period)![1]} />}</Loaded>
     </>
   )
 }
 
-type Row = { key: string; to: string; title: string; sub: string; decide?: boolean }
+type Row = { key: string; to: string; title: string; sub: string; overdue?: boolean; action: string }
 
 /** 지금 봐야 할 일만 모은다. 같은 실행의 중단, 실패, 막힘은 대개 한 원인이라 한 줄로 묶는다. */
-function attention(d: HomeData): Row[] {
-  const rows: Row[] = d.inbox.map((x) => ({
-    key: inboxKey(x), title: inboxTitle(x), sub: x.project_title, decide: true,
+function attention(d: HomeData) {
+  const requests: Row[] = d.inbox.map((x) => ({
+    key: inboxKey(x), title: inboxTitle(x), action: x.type !== 'proposal' && x.is_demo ? '프로젝트' : '요청 검토', sub: x.project_title,
     to: x.type !== 'proposal' && x.is_demo ? to(x.type === 'change' ? { project_id: x.project_id, run_id: x.run_id } : x) : `/inbox?open=${inboxKey(x)}`,
   }))
   const runs = new Map<number, { project_id: number; title: string; tab: string; notes: string[] }>()
@@ -59,52 +59,75 @@ function attention(d: HomeData): Row[] {
     runs.set(x.run_id, r)
   }
   d.failures.forEach((f) => add(f, 'tests', `검증 실패: ${f.title}`))
-  d.blocked.forEach((t) => add(t, 'plan', `막힘: ${t.title}`))
+  d.blocked.forEach((t) => add(t, 'plan', `막힘: ${t.title}${t.blocked_reason ? ' — ' + t.blocked_reason : ''}`))
   d.nights.filter(broke).forEach((n) => add(n, 'develop', `밤 작업 ${RESULT[n.result]}`))
-  runs.forEach((r, id) => rows.push({ key: `r-${id}`, title: r.title, sub: r.notes.join(', '), to: to({ project_id: r.project_id, run_id: id }, r.tab) }))
-  d.tasks.forEach((t) => rows.push({ key: `t-${t.id}`, title: t.title, sub: `${t.project_title}, ${t.due_date! < ymd() ? `기한 지남 ${day(t.due_date!)}` : '오늘까지'}`, to: to(t, 'plan') }))
-  return rows
+  const rows: Row[] = []
+  runs.forEach((r, id) => rows.push({ key: `r-${id}`, title: r.title, action: r.tab === 'tests' ? '테스트' : r.tab === 'plan' ? '계획' : '개발', sub: r.notes.join(', '), to: to({ project_id: r.project_id, run_id: id }, r.tab) }))
+  const today = ymd()
+  const tasks = d.tasks.map((t) => {
+    const overdue = t.due_date! < today
+    return { key: `t-${t.id}`, title: t.title, action: '계획', overdue, sub: `${t.project_title} · ${overdue ? `기한 지남 ${day(t.due_date!)}` : '오늘까지'}`, to: to(t, 'plan') }
+  })
+  return { tasks, requests, problems: rows }
 }
 const broke = (n: AgentSession) => n.result === 'interrupted' || n.result === 'failed'
-const SHOWN = 4
+const SHOWN = 3
 
-function Attention({ rows }: { rows: Row[] }) {
+function WorkGroup({ title, icon: Icon, rows, empty }: { title: string; icon: LucideIcon; rows: Row[]; empty: string }) {
   const [all, setAll] = useState(false)
   return (
-    <Panel className="c4" title={`확인할 일${rows.length ? ` ${rows.length}` : ''}`}
-      aside={rows.length > SHOWN && <button type="button" className="link" aria-expanded={all} onClick={() => setAll(!all)}>{all ? '접기' : '모두 보기'}</button>}>
+    <section>
+      <h3><Icon size={17} aria-hidden="true" />{title} <span>{rows.length}</span></h3>
       {rows.length ? <div className="list">{rows.slice(0, all ? undefined : SHOWN).map((r) => (
-        <Link key={r.key} to={r.to}>{r.decide ? <Inbox size={20} className="mute" aria-hidden="true" /> : <AlertTriangle size={20} color="var(--warn)" aria-hidden="true" />}
-          <span className="grow"><b>{r.title}</b><small>{r.sub}</small></span><ArrowRight size={18} aria-hidden="true" /></Link>))}</div> : <Empty>지금 확인할 일이 없습니다.</Empty>}
+        <Link key={r.key} to={r.to}>
+          <span className="grow"><b>{r.title}</b><small className={r.overdue ? 'overdue' : undefined}>{r.sub}</small></span>
+          <span className="work-action">{r.action}<ArrowRight size={15} aria-hidden="true" /></span>
+        </Link>))}</div> : <small>{empty}</small>}
+      {rows.length > SHOWN && <button type="button" className="link" aria-expanded={all} onClick={() => setAll(!all)}>
+        {title} {all ? '접기' : `${rows.length}건 모두 보기`}
+      </button>}
+    </section>
+  )
+}
+
+function Attention({ data }: { data: HomeData }) {
+  const { tasks, requests, problems } = attention(data)
+  const count = tasks.length + requests.length + problems.length
+  return (
+    <Panel className="c12" title={count ? `확인할 일 ${count}` : '확인할 일'}>
+      {count ? <div className="home-work">
+        <WorkGroup title="오늘 할 일" icon={CalendarCheck} rows={tasks} empty="오늘까지 마칠 일이 없습니다." />
+        <WorkGroup title="받은 요청" icon={Inbox} rows={requests} empty="대기 중인 요청이 없습니다." />
+        <WorkGroup title="막힌 일과 실패" icon={AlertTriangle} rows={problems} empty="막힘이나 실패가 없습니다." />
+      </div> : <Empty>지금 확인할 일이 없습니다.</Empty>}
     </Panel>
   )
 }
 
 function Body({ d, show, period }: { d: HomeData; show: string; period: string }) {
   const v = d.virtual
-  const narrow = useNarrow()
   const stopped = d.nights.filter(broke).length
   const chart = (
-    <Panel className="c8" title={`${period} 작업 시간`}>
+    <Panel title={`${period} 작업 시간`}>
       {d.days.some((x) => x.direct || x.agent) ? <HoursChart rows={d.days.map((x) => ({ label: String(Number(x.date.slice(8))), title: day(x.date), direct: x.direct, agent: x.agent }))} />
         : <Empty action={<StartTimer />}>이 기간에 기록한 시간이 없습니다.</Empty>}
     </Panel>
   )
-  const attend = <Attention rows={attention(d)} />
   const projects = (
-    <Panel className="c12" title="진행 중인 프로젝트" aside={<Link className="link" to={`/projects?show=${show}`}>전체 보기</Link>}>
+    <Panel className="c12 home-projects" title="진행 중인 프로젝트" aside={<Link className="link" to={`/projects?show=${show}`}>전체 보기 <ArrowRight size={14} aria-hidden="true" /></Link>}>
       {d.projects.length ? <table className="cards"><thead><tr><th>프로젝트</th><th>상태</th><th className="n">직접 시간</th><th className="n">통과한 검증</th><th className="n">마감</th></tr></thead><tbody>
         {d.projects.map((p) => (
           <tr key={p.id}><td><Link to={to(p)}>{p.project_title}</Link><br /><small>{p.label}</small></td>
             <td className="wide"><div className="row"><StatusChip status={p.status} paused={p.paused} /><Risk items={p.risks} /></div></td>
             <td className="n" data-l="직접 시간">{hrs(p.direct_hours)}{p.target_hours && <small> / 목표 {hrs(p.target_hours)}</small>}</td>
-            <td className="n" data-l="통과한 검증">{p.checks_total ? `${p.checks_passed} / ${p.checks_total}` : <span className="mute">항목 없음</span>}</td>
+            <td className="n" data-l="통과한 검증">{p.checks_total ? <Link className="check-link" to={to(p, 'tests')} aria-label={`${p.project_title} ${p.label} 테스트 · ${p.checks_passed} / ${p.checks_total} 통과`}>{p.checks_passed} / {p.checks_total}</Link> : <span className="mute">항목 없음</span>}</td>
             <td className="n" data-l="마감">{p.due_at ? day(p.due_at) : <span className="mute">없음</span>}</td></tr>
         ))}</tbody></table> : <Empty action={<Link className="btn primary" to="/projects/new">새 프로젝트</Link>}>진행 중인 프로젝트가 없습니다.</Empty>}
     </Panel>
   )
   return (
-    <>
+    <div className="dashboard">
+      <div className="cols2"><Attention data={d} />{projects}</div>
       <section className="panel stats" aria-label="요약">
         <div><h2>직접 작업</h2><strong>{hrs(d.direct_hours)}</strong><Spark values={d.days.map((x) => x.direct)} color="var(--direct)" />
           {d.available_set ? <><Bar value={d.direct_hours} max={d.available_hours} label={`지금까지 가용 ${hrs(d.available_hours)} 중 ${hrs(d.direct_hours)}`} /><small>지금까지 가용 {hrs(d.available_hours)}</small></> : <Link to="/calendar">가용시간 등록</Link>}</div>
@@ -114,13 +137,13 @@ function Body({ d, show, period }: { d: HomeData; show: string; period: string }
         <div><h2>비용</h2><strong className={d.cost_count ? '' : 'none'}>{d.cost_count ? won(d.cost_actual + d.cost_estimate) : '기록 없음'}</strong>
           {d.cost_count > 0 && <Spark values={d.days.map((x) => x.cost)} color="#929ba8" />}
           {d.cost_count > 0 && <small>실제 {won(d.cost_actual)}, 추정 {won(d.cost_estimate)}{d.cost_unknown > 0 && `, 금액 미확인 ${d.cost_unknown}건 제외`}</small>}
-          {d.budget_krw != null && d.cost_count > 0 && period === '이번 달' && <Bar value={d.cost_actual + d.cost_estimate} max={d.budget_krw} tone={d.cost_actual + d.cost_estimate > d.budget_krw ? 'over' : ''} label={`월 예산 ${won(d.budget_krw)}`} />}</div>
+          {d.budget_krw != null && <><Bar value={d.month_cost} max={d.budget_krw} tone={d.month_cost > d.budget_krw ? 'over' : ''} label={`월 예산 ${won(d.budget_krw)} 중 ${won(d.month_cost)}`} />
+            <small>이번 달 {won(d.month_cost)} / 예산 {won(d.budget_krw)}{d.month_cost > d.budget_krw && `, ${won(d.month_cost - d.budget_krw)} 초과`}</small></>}</div>
         {v && <div><h2>{v.month.slice(5).replace(/^0/, '')}월 가상 인수액</h2><strong>{won(v.amount_krw)}</strong>
           {v.target_krw != null && <><Bar value={v.amount_krw} max={v.target_krw} label={`목표 ${won(v.target_krw)} 중 ${won(v.amount_krw)}`} /><small>목표 {won(v.target_krw)}</small></>}<small>실제 매출이 아님, {v.count}건</small></div>}
       </section>
-      {/* 좁은 화면에서는 CSS로 순서만 바꾸지 않고 문서 순서를 바꿔, 보이는 순서와 키보드·낭독 순서를 맞춘다 */}
-      <div className="cols2">{narrow ? <>{attend}{projects}{chart}</> : <>{chart}{attend}{projects}</>}</div>
-    </>
+      {chart}
+    </div>
   )
 }
 

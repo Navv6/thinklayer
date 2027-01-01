@@ -37,7 +37,7 @@ def test_mcp_over_stdio(ws, urls):
             return names, refused, done
 
     names, refused, done = asyncio.run(scenario())
-    assert not any("approve" in n or "decide" in n for n in names) and len(names) == 8
+    assert not any("approve" in n or "decide" in n for n in names) and len(names) == 9 and "submit_studio_draft" in names
     assert refused[0] and "INCOMPLETE" in refused[1]
     assert not done[0]
     ctx = human.get_context("docent")

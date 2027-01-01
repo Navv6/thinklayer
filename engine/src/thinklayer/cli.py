@@ -86,6 +86,7 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("mcp", help="에이전트용 MCP 서버 실행")
     a = sub.add_parser("studio", help="업무·실측 관리 화면 실행")
     a.add_argument("--port", type=int, default=8787)
+    a.add_argument("--tailscale-host", help="휴대폰에서 열 이 컴퓨터의 Tailscale 주소(기기.네트워크.ts.net)")
     a.add_argument("--demo", action="store_true", help="둘러보기용 예시를 넣고 실행")
     return ap
 
@@ -140,7 +141,11 @@ def _run(args) -> int:
             studio = web.Studio(url, args.workspace, actor)
             studio.ensure_workspace()
             demo.load(studio)
-        web.serve(url, args.workspace, actor, args.port)
+        try:
+            remote = web.tailnet_host(args.tailscale_host) if args.tailscale_host else None
+        except ValueError as e:
+            raise StoreError("INVALID", str(e)) from e
+        web.serve(url, args.workspace, actor, args.port, remote)
         return 0
 
     store = Store(url, args.workspace, os.environ.get("THINKLAYER_ACTOR", getpass.getuser()), "human")

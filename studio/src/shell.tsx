@@ -1,10 +1,10 @@
 import { BarChart3, CalendarDays, FlaskConical, Folder, House, Inbox, MoreHorizontal, Play, Plus, Search, Settings as Gear, Square } from 'lucide-react'
 import { createContext, useContext, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
-import { api, send, useApi } from './api'
+import { api, refresh, send, useApi } from './api'
 import { CATEGORY, CLOSED } from './format'
 import type { ProjectRow, Session, Timer } from './types'
-import { Act, Dialog, Form, Loaded, useToast, type FieldDef } from './ui'
+import { Act, Dialog, Form, Loaded, Panel, useToast, type FieldDef } from './ui'
 
 const Ctx = createContext<Session | null>(null)
 export const useSession = () => useContext(Ctx)!
@@ -73,6 +73,13 @@ const MENU = [
   { to: '/', icon: House, name: '홈' }, { to: '/projects', icon: Folder, name: '프로젝트' }, { to: '/inbox', icon: Inbox, name: '받은 요청' }, { to: '/calendar', icon: CalendarDays, name: '일정' }, { to: '/analytics', icon: BarChart3, name: '분석' },
 ]
 
+/** 휴대폰에서 처음 열었을 때 PC에 뜬 번호를 넣는다. 키를 붙인 링크로 여는 이 컴퓨터에는 보이지 않는다. */
+const Unlock = ({ done }: { done: () => void }) => (
+  <main id="main" tabIndex={-1}><Panel title="휴대폰 연결"><p className="sub">PC의 Studio에서 설정 → 휴대폰 연결 → 번호 만들기를 누르고, 화면에 나온 여덟 자리를 넣으세요.</p>
+    <Form fields={[{ name: 'code', label: '연결 번호', required: true, full: true }]} submit="연결" onSubmit={async (v) => { await api('POST', '/phone/open', { code: v.code }); done() }} /></Panel></main>
+)
+const remote = () => !['127.0.0.1', 'localhost', '[::1]'].includes(location.hostname)
+
 export function Shell() {
   const state = useApi<Session>('/session')
   const { pathname } = useLocation()
@@ -83,17 +90,17 @@ export function Shell() {
     <div className="shell">
       <a className="skip" href="#main">본문으로 이동</a>
       <aside>
-        <NavLink to="/" className="brand"><img src="/icon.svg" alt="" width="30" height="30" />NAVV6 Studio</NavLink>
+        <NavLink to="/" className="brand"><img src="/favicon.svg" alt="" width="30" height="30" />ThinkLayer Studio</NavLink>
         <nav aria-label="주 메뉴">{MENU.map((m) => <NavLink key={m.to} to={m.to} end={m.to === '/'}><m.icon size={20} />{m.name}{badge(m.to)}</NavLink>)}</nav>
         <nav aria-label="설정"><NavLink to="/settings"><Gear size={20} />설정</NavLink></nav>
       </aside>
       <div className="body">
-        <Loaded state={state}>{(s) => (
+        {state.error?.code === 'LOCKED' && remote() ? <Unlock done={() => { refresh(); state.reload() }} /> : <Loaded state={state}>{(s) => (
           <Ctx.Provider value={s}>
             <div className="topbar"><Finder />{s.timer ? <RunningTimer timer={s.timer} /> : <StartTimer />}<NavLink to="/projects/new" className="btn"><Plus size={18} /><span>새 프로젝트</span></NavLink></div>
             <main id="main" tabIndex={-1}><Outlet /></main>
           </Ctx.Provider>
-        )}</Loaded>
+        )}</Loaded>}
       </div>
       <nav className="bottom" aria-label="주 메뉴">
         {MENU.slice(0, 4).map((m) => <NavLink key={m.to} to={m.to} end={m.to === '/'}><m.icon size={22} />{m.name}{badge(m.to)}</NavLink>)}

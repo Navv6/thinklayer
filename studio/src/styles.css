@@ -21,7 +21,7 @@ button, input, select, textarea { font: inherit; color: inherit }
 .shell { display: grid; grid-template-columns: 224px minmax(0, 1fr); min-height: 100vh }
 aside { position: sticky; top: 0; height: 100vh; border-right: 1px solid var(--line); padding: 20px 12px; display: flex; flex-direction: column; gap: 24px }
 aside nav:last-child { margin-top: auto; border-top: 1px solid var(--line); padding-top: 12px }
-.brand { display: flex; align-items: center; gap: 10px; font-size: 17px; font-weight: 700; text-decoration: none; padding: 0 8px }
+.brand { display: flex; align-items: center; gap: 8px; font-size: 16px; letter-spacing: -.025em; font-weight: 700; text-decoration: none; padding: 0 8px }
 aside nav { display: grid; gap: 4px }
 aside nav a { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 0 12px; border-radius: 8px; text-decoration: none; color: var(--sub) }
 aside nav a:hover { background: var(--panel) } aside nav a.active { background: #23300f; color: var(--ink); font-weight: 600 }
@@ -113,4 +113,71 @@ html:has(.runhead) { scroll-padding-block-start: 160px }
 @media (prefers-reduced-motion: no-preference) {
   .btn { transition: background .12s, border-color .12s, scale .15s ease-out } aside nav a { transition: background .12s }
   .btn:not(:disabled):active { scale: .96 }
+}
+
+/* Studio 공통 탐색 */
+.shell > aside { background: #101318; overflow-y: auto }
+.shell aside nav a { font-size: 14px; gap: 11px; border-radius: 7px }
+.shell aside nav a:hover { background: var(--raise) }
+.shell aside nav a.active { color: var(--ink); background: #242b24 }
+.shell aside nav a.active svg { color: var(--accent) }
+.shell .body { margin-inline: auto }
+.topbar { border-bottom: 1px solid var(--line); margin-bottom: 20px }
+.topbar > .btn { font-size: 14px }
+.topbar > a.btn svg { color: var(--accent) }
+.finder input[name] { background: var(--panel); border-color: #424a56 }
+.finder input[name]:focus-visible { outline: 2px solid var(--accent) }
+
+/* 홈 */
+.home-head .today { display: flex; align-items: center; gap: 6px }
+.home-head .segmented { font-size: 14px }
+.home-head .segmented button { padding-inline: 11px }
+.home-head .segmented button[aria-pressed=true] { background: #303641 }
+.home-demo.notice { padding: 9px 14px; font-size: 14px }
+.home-hint.notice { flex-wrap: wrap; font-size: 14px; background: transparent }
+.home-hint.notice > span { flex-basis: 260px }
+.dashboard { display: grid; gap: 16px; --mute: #a3adbb }
+.dashboard .panel:not(.stats) { gap: 12px }
+.dashboard .panel h2 { letter-spacing: -.025em }
+.dashboard .panel > header { min-height: 28px }
+.dashboard .panel > header .link { display: inline-flex; align-items: center; gap: 6px }
+.home-work { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); border-top: 1px solid var(--line) }
+.home-work section { padding: 14px 18px 0 }
+.home-work section + section { border-left: 1px solid var(--line) }
+.home-work section:first-child { padding-left: 0 }
+.home-work section:last-child { padding-right: 0 }
+.home-work h3 { display: flex; align-items: center; gap: 7px; margin-bottom: 8px; font-size: 14px }
+.home-work h3 svg { color: var(--accent) }
+.home-work section:nth-child(2) h3 svg { color: #83baff }
+.home-work section:last-child h3 svg, .home-work .overdue { color: #ffbb55 }
+.home-work h3 span { color: var(--sub); background: #252b34; border-radius: 5px; padding: 1px 6px; font-size: 12px; font-variant-numeric: tabular-nums }
+.home-work section > small { display: block; padding-block: 8px }
+.home-work .list a { padding: 8px; margin-inline: -8px; font-size: 14px; border-radius: 5px; align-items: baseline }
+.home-work .list .grow { gap: 4px }
+.home-work .work-action { display: inline-flex; align-items: center; gap: 4px; flex: none; color: var(--sub); font-size: 13px }
+.home-work a:is(:hover, :focus-visible) .work-action { color: var(--accent) }
+.home-projects .cards { font-size: 14px }
+.home-projects .cards tbody tr:is(:hover, :focus-within) { background: var(--raise) }
+.home-projects .cards :is(th,td):last-child { padding-right: 0 }
+.home-projects .check-link { color: #a6cbff; text-decoration: underline; text-underline-offset: 4px; text-decoration-color: #527297 }
+.dashboard .stats > div { row-gap: 4px }
+.dashboard .stats strong { font-size: 24px; white-space: normal }
+.dashboard .stats strong.none { font-size: 19px; line-height: 31px }
+.dashboard .stats h2 { font-weight: 600 }
+@media (max-width: 1100px) {
+  .home-work { grid-template-columns: 1fr }
+  .home-work section { padding: 12px 0 }
+  .home-work section + section { border-left: 0; border-top: 1px solid var(--line) }
+  .home-work section:last-child { padding-bottom: 0 }
+  .home-work h3 { margin-bottom: 2px }
+  .dashboard .stats { grid-template-columns: repeat(2, minmax(0, 1fr)) }
+  .dashboard .stats > div:last-child:nth-child(odd) { grid-column: 1 / -1 }
+}
+@media (max-width: 800px) {
+  .topbar { margin-bottom: 14px }
+  .home-head { gap: 10px }
+  .home-head .tight { flex-basis: 100% }
+  .home-head .segmented button { padding-inline: 8px }
+  .dashboard .stats strong { font-size: 19px }
+  .home-demo.notice { align-items: start; font-size: 13px }
 }

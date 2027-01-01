@@ -325,6 +325,8 @@ class Report:
                 "cost_actual": sum(c["amount_krw"] or 0 for c in in_period if c["basis"] == "actual"),
                 "cost_estimate": sum(c["amount_krw"] or 0 for c in in_period if c["basis"] == "estimate"),
                 "cost_unknown": sum(c["amount_krw"] is None for c in in_period), "cost_count": len(in_period),
+                # 예산은 월 단위라 고른 기간과 관계없이 이번 달 비용과 비교한다
+                "month_cost": sum(c["amount_krw"] or 0 for c in costs if today.replace(day=1) <= c["incurred_on"] <= today),
                 "budget_krw": settings["budget_krw"], "virtual": self._virtual(cur, runs, settings, week) if show in ("simulation", "demo") else None,
                 "projects": [{**self._brief(r), **{k: m[r["id"]][k] for k in ("direct_hours", "risks", "blocked", "checks_passed", "checks_total")}} for r in active],
                 "inbox": inbox, "today": self._day(week, today), "tasks": [t for t in tasks if t["status"] != "blocked"], "blocked": [t for t in tasks if t["status"] == "blocked"],

@@ -1,10 +1,13 @@
 """Studio 웹 서버. 이 컴퓨터(loopback)에서만 열고, 시작할 때 출력한 접속 링크로 연 브라우저만 받는다."""
 
+import hashlib
 import json
 import mimetypes
 import os
 import re
 import secrets
+import threading
+import time
 from datetime import date
 from importlib.resources import files
 from urllib.parse import quote, urlsplit
@@ -18,11 +21,12 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Route
 
 from ..store import StoreError
-from . import backup, core, demo
+from . import backup, core, demo, proposals, trace
 from .core import KINDS, Studio, jsonable
 from .report import Report
 
-STATUS = {"NOT_FOUND": 404, "INVALID": 422, "CONFLICT": 409, "FORBIDDEN": 403, "INCOMPLETE": 409, "TOO_LARGE": 413}
+STATUS = {"NOT_FOUND": 404, "INVALID": 422, "CONFLICT": 409, "FORBIDDEN": 403, "INCOMPLETE": 409, "TOO_LARGE": 413,
+          "CONFIG": 503}
 LOCAL = ("127.0.0.1", "localhost", "[::1]")
 CSP = "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 MAX_BODY = 50_000_000
@@ -31,36 +35,134 @@ for _type, _ext in (("text/javascript", ".js"), ("text/css", ".css"), ("image/sv
     mimetypes.add_type(_type, _ext)
 
 
+class Phones:
+    """PC 화면에 띄운 일회용 번호로 휴대폰을 연결한다. 접속 키를 휴대폰으로 보내지 않기 위해서다.
+
+    연결은 DB에 해시로 남아 Studio를 다시 켜도 이어진다. 파일에 두면 에이전트가 기기를 몰래 추가할 수 있다.
+    """
+
+    LIFE, TRIES, IDLE_DAYS = 300, 5, 30
+    WS = "(SELECT id FROM public.workspaces WHERE key = %s)"
+
+    def __init__(self, studio: Studio):
+        self.studio, self.lock, self.code, self.until, self.left = studio, threading.Lock(), None, 0.0, 0
+
+    @staticmethod
+    def _hash(token: str) -> bytes:
+        return hashlib.sha256(token.encode()).digest()
+
+    def issue(self) -> dict:
+        with self.lock:
+            self.code, self.until, self.left = f"{secrets.randbelow(10**8):08d}", time.monotonic() + self.LIFE, self.TRIES
+            return {"code": self.code, "seconds": self.LIFE}
+
+    def redeem(self, given) -> str | None:
+        digits = re.sub(r"[\s-]", "", str(given))
+        with self.lock:
+            if self.code is None or self.left <= 0 or time.monotonic() > self.until:
+                return None
+            self.left -= 1
+            if not secrets.compare_digest(digits.encode(), self.code.encode()):
+                return None
+            self.code, token = None, secrets.token_urlsafe(32)
+            with self.studio.tx() as cur:
+                cur.execute("DELETE FROM studio.phones WHERE seen_at < now() - make_interval(days => %s)", [self.IDLE_DAYS])
+                cur.execute(f"INSERT INTO studio.phones (workspace_id, token_hash) VALUES ({self.WS}, %s)", [self.studio.workspace, self._hash(token)])
+            return token
+
+    def known(self, token: str | None) -> bool:
+        if not token:
+            return False
+        with self.studio.tx() as cur:
+            row = cur.execute(f"SELECT id, seen_at < now() - interval '1 hour' AS stale FROM studio.phones WHERE workspace_id = {self.WS} "
+                              "AND token_hash = %s AND seen_at >= now() - make_interval(days => %s)",
+                              [self.studio.workspace, self._hash(token), self.IDLE_DAYS]).fetchone()
+            if row and row["stale"]:
+                cur.execute("UPDATE studio.phones SET seen_at = now() WHERE id = %s", [row["id"]])
+            return row is not None
+
+    def reset(self) -> dict:
+        with self.lock, self.studio.tx() as cur:
+            self.code = None
+            return {"disconnected": cur.execute(f"DELETE FROM studio.phones WHERE workspace_id = {self.WS}", [self.studio.workspace]).rowcount}
+
+
+def tailnet_host(value: str) -> str:
+    host = value.strip().lower().removeprefix("https://").rstrip("/.")
+    if not re.fullmatch(r"[a-z0-9-]+\.[a-z0-9-]+\.ts\.net", host):
+        raise ValueError("'기기이름.네트워크이름.ts.net' 형식의 Tailscale 주소를 입력하세요.")
+    return host
+
+
+def is_local(req: Request) -> bool:
+    return re.sub(r":\d+$", "", req.headers.get("host", "")) in LOCAL
+
+
 class Guard:
     """다른 사이트가 브라우저를 통해 이 서버를 읽거나 조작하지 못하게 한다(DNS 리바인딩, CSRF).
 
     접속 키가 없으면 API를 막는다. 같은 컴퓨터의 에이전트가 주소만 호출해 스스로 승인하는 일을 막기 위해서다.
     """
 
-    def __init__(self, app, key: str):
-        self.app, self.key = app, key
+    def __init__(self, app, key: str, phones: Phones, remote_host: str | None = None):
+        # remote_host는 사설망 프록시(Tailscale Serve)의 정확한 주소 하나다. 평소에는 비워 이 컴퓨터만 허용한다
+        self.app, self.key, self.phones = app, key, phones
+        self.hosts = (*LOCAL, remote_host) if remote_host else LOCAL
 
     def _same(self, given: str | None) -> bool:
         return secrets.compare_digest((given or "").encode(), self.key.encode())
 
+    @staticmethod
+    async def _small(req: Request) -> dict:
+        """인증 전 요청이므로 짧은 본문만 읽는다."""
+        raw = b""
+        async for part in req.stream():
+            raw += part
+            if len(raw) > 200:
+                return {}
+        try:
+            body = json.loads(raw)
+        except ValueError:
+            return {}
+        return body if isinstance(body, dict) else {}
+
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":
             return await self.app(scope, receive, send)
-        req = Request(scope)
+        req = Request(scope, receive)
         host, origin = req.headers.get("host", ""), req.headers.get("origin")
-        bad = re.sub(r":\d+$", "", host) not in LOCAL or (origin is not None and urlsplit(origin).netloc != host)
+        bad = re.sub(r":\d+$", "", host) not in self.hosts or (origin is not None and urlsplit(origin).netloc != host)
         if req.method not in ("GET", "HEAD") and not req.headers.get("content-type", "").startswith("application/json"):
             bad = True
         if bad:
             return await error("FORBIDDEN", "이 컴퓨터의 Studio 화면에서만 쓸 수 있습니다.", 403)(scope, receive, send)
         # 쿠키는 포트를 구분하지 않으므로 이름에 포트를 넣는다
         cookie = f"studio_{urlsplit('//' + host).port or 80}"
+        flags = {"max_age": 60 * 60 * 24 * 30, "httponly": True, "samesite": "strict",
+                 "secure": req.headers.get("x-forwarded-proto") == "https"}
         if scope["path"] == "/open" and self._same(req.query_params.get("key")):
             go = RedirectResponse("/", 303)
-            go.set_cookie(cookie, self.key, max_age=60 * 60 * 24 * 30, httponly=True, samesite="strict")
+            go.set_cookie(cookie, self.key, **flags)
             return await go(scope, receive, send)
-        if scope["path"].startswith("/api/") and not self._same(req.cookies.get(cookie)):
-            return await error("LOCKED", "터미널에 출력된 접속 링크로 다시 열어 주세요.", 401)(scope, receive, send)
+        if scope["path"] == "/api/phone/open" and req.method == "POST":
+            given = (await self._small(req)).get("code", "")
+            try:
+                token = await run_in_threadpool(self.phones.redeem, given)
+            except psycopg.OperationalError:
+                return await db_down()(scope, receive, send)
+            if not token:
+                return await error("LOCKED", "번호가 다르거나 만료됐습니다. PC의 설정에서 새 번호를 만드세요.", 401)(scope, receive, send)
+            go = JSONResponse({"ok": True})
+            go.set_cookie(cookie, token, **{**flags, "max_age": 60 * 60 * 24 * 400})  # 실제 만료는 DB의 IDLE_DAYS가 정한다
+            return await go(scope, receive, send)
+        given = req.cookies.get(cookie)
+        if scope["path"].startswith("/api/") and not self._same(given):
+            try:
+                known = await run_in_threadpool(self.phones.known, given)
+            except psycopg.OperationalError:
+                return await db_down()(scope, receive, send)
+            if not known:
+                return await error("LOCKED", "터미널에 출력된 접속 링크로 다시 열어 주세요.", 401)(scope, receive, send)
 
         async def secure(msg):
             if msg["type"] == "http.response.start":
@@ -76,12 +178,16 @@ def error(code: str, message: str, status: int) -> JSONResponse:
     return JSONResponse({"error": {"code": code, "message": message}}, status)
 
 
+def db_down() -> JSONResponse:
+    return error("DB_UNAVAILABLE", "데이터베이스에 연결하지 못했습니다. 실행 중인지 확인하세요.", 503)
+
+
 def _explain(e: ValidationError) -> str:
     return " / ".join(f"{'.'.join(map(str, x['loc'])) or '입력'}: {x['msg']}" for x in e.errors()[:3])
 
 
-def create_app(studio: Studio, key: str) -> Starlette:
-    report, routes = Report(studio), []
+def create_app(studio: Studio, key: str, remote_host: str | None = None) -> Starlette:
+    report, routes, phones = Report(studio), [], Phones(studio)
 
     def api(path: str, method: str = "GET"):
         """함수는 (요청, 본문)을 받는 동기 함수다. DB 작업이라 스레드에서 돌린다."""
@@ -105,7 +211,7 @@ def create_app(studio: Studio, key: str) -> Starlette:
                 except (ValueError, KeyError, TypeError) as e:
                     return error("INVALID", f"입력값을 확인하세요. {type(e).__name__}", 422)
                 except psycopg.OperationalError:
-                    return error("DB_UNAVAILABLE", "데이터베이스에 연결하지 못했습니다. 실행 중인지 확인하세요.", 503)
+                    return db_down()
             routes.append(Route(path, endpoint, methods=[method]))
             return fn
         return wrap
@@ -118,7 +224,7 @@ def create_app(studio: Studio, key: str) -> Starlette:
                         headers={"content-disposition": f"attachment; filename*=UTF-8''{quote(name)}"})
 
     # 조회
-    api("/api/session")(lambda r, b: report.session())
+    api("/api/session")(lambda r, b: {**report.session(), "phone_url": f"https://{remote_host}" if remote_host and is_local(r) else None})
     api("/api/home")(lambda r, b: report.home(r.query_params.get("show", "real"), r.query_params.get("period", "week")))
     api("/api/projects")(lambda r, b: report.projects(r.query_params.get("show", "real")))
     api("/api/projects/{id:int}")(lambda r, b: report.project(pid(r), int(r.query_params["run"]) if r.query_params.get("run") else None))
@@ -133,6 +239,12 @@ def create_app(studio: Studio, key: str) -> Starlette:
 
     # 프로젝트와 실행
     api("/api/projects", "POST")(lambda r, b: studio.create_project(core.NewProject(**b)))
+    tracking = "/api/runs/{id:int}/tasks/{tid:int}/trace"
+    api(tracking)(lambda r, b: trace.trace(studio, pid(r), pid(r, "tid")))
+    api(tracking, "POST")(lambda r, b: trace.trace(studio, pid(r), pid(r, "tid"), b))
+    draft = "/api/runs/{id:int}/drafts/{phase}"
+    api(draft)(lambda r, b: proposals.read(studio, pid(r), r.path_params["phase"]))
+    api(draft, "POST")(lambda r, b: proposals.change(studio, pid(r), r.path_params["phase"], b))
     api("/api/runs/{id:int}", "PATCH")(lambda r, b: studio.patch_run(pid(r), core.RunPatch(**b)))
     api("/api/runs/{id:int}/replicate", "POST")(lambda r, b: studio.replicate(pid(r), core.Replicate(**b)))
     api("/api/runs/{id:int}/status", "POST")(lambda r, b: studio.transition(pid(r), b["to"], b.get("reason", "")))
@@ -169,6 +281,16 @@ def create_app(studio: Studio, key: str) -> Starlette:
     api("/api/runs/{id:int}/solution", "POST")(lambda r, b: studio.solution(pid(r), bool(b.get("confirm"))))
     api("/api/runs/{id:int}/files/{name}")(lambda r, b: download(studio.data_file(pid(r), r.path_params["name"]), r.path_params["name"]))
 
+    # 휴대폰 연결. 이 컴퓨터의 화면에서만 번호를 만들고 끊는다
+    def local(fn):
+        def run(r, b):
+            if not remote_host or not is_local(r):
+                raise StoreError("FORBIDDEN", "휴대폰 접속을 켠 PC의 Studio 화면에서만 할 수 있습니다.")
+            return fn()
+        return run
+    api("/api/phone/code", "POST")(local(phones.issue))
+    api("/api/phone/reset", "POST")(local(phones.reset))
+
     # 설정
     api("/api/settings", "PATCH")(lambda r, b: studio.patch_settings(core.SettingsPatch(**b)))
     api("/api/availability", "PUT")(lambda r, b: studio.set_availability([core.Block(**x) for x in b["blocks"]]))
@@ -196,14 +318,14 @@ def create_app(studio: Studio, key: str) -> Starlette:
         return PlainTextResponse("화면이 아직 빌드되지 않았습니다. studio/ 폴더에서 'npm ci && npm run build'를 실행하세요.", 503)
     routes.append(Route("/{path:path}", page))
     app = Starlette(routes=routes)
-    app.add_middleware(Guard, key=key)
+    app.add_middleware(Guard, key=key, remote_host=remote_host, phones=phones)
     return app
 
 
-def serve(url: str, workspace: str, actor: str, port: int) -> None:
+def serve(url: str, workspace: str, actor: str, port: int, remote_host: str | None = None) -> None:
     import uvicorn
     studio = Studio(url, workspace, actor)
     studio.ensure_workspace()
     key = os.environ.get("THINKLAYER_STUDIO_KEY") or secrets.token_urlsafe(24)
     print(f"NAVV6 Studio: http://127.0.0.1:{port}/open?key={key}", flush=True)
-    uvicorn.run(create_app(studio, key), host="127.0.0.1", port=port, log_level="warning")
+    uvicorn.run(create_app(studio, key, remote_host), host="127.0.0.1", port=port, log_level="warning")

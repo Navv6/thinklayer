@@ -9,8 +9,22 @@ import { Act, Dialog, FormButton, Panel, useToast } from '../ui'
 interface Preview { exported_at: string; tables: { name: string; current: number; incoming: number }[]; projects: string[] }
 const NAME: Record<string, string> = { projects: '프로젝트', runs: '실행', messages: '대화', requirements: '요구사항', changes: '변경 요청', tasks: '작업', time_entries: '시간 기록', costs: '비용', tests: '검증 항목', artifacts: '산출물' }
 
+function Phone({ url }: { url: string }) {
+  const [code, setCode] = useState('')
+  const make = async () => {
+    const r = await api<{ code: string; seconds: number }>('POST', '/phone/code')
+    setCode(`${r.code.slice(0, 4)} ${r.code.slice(4)}`)
+  }
+  return (
+    <Panel title="휴대폰 연결" aside={<Act className="btn small primary" done="5분 안에 휴대폰에 넣으세요." run={make}>번호 만들기</Act>}>
+      <p className="sub">휴대폰에서 Tailscale을 켜고 아래 주소를 연 뒤 번호를 넣습니다. 번호는 5분 동안 한 번만 쓸 수 있습니다. 한 번 연결하면 Studio를 다시 켜도 기억하고, 30일 동안 쓰지 않으면 끊깁니다. 휴대폰을 잃어버리면 모두 끊으세요.</p>
+      <dl className="kv"><dt>주소</dt><dd>{url.replace('https://', '')}</dd>{code && <><dt>연결 번호</dt><dd><strong className="num" style={{ fontSize: 28 }}>{code}</strong></dd></>}</dl>
+      <div className="row"><Act className="btn small" done="연결한 휴대폰을 모두 끊었습니다." run={async () => { await api('POST', '/phone/reset'); setCode('') }}>모든 휴대폰 끊기</Act></div></Panel>
+  )
+}
+
 export default function Settings() {
-  const { settings: s, has_demo } = useSession()
+  const { settings: s, has_demo, phone_url } = useSession()
   const file = useRef<HTMLInputElement>(null)
   const toast = useToast()
   const [plan, setPlan] = useState<{ doc: unknown; p: Preview } | null>(null)
@@ -23,6 +37,7 @@ export default function Settings() {
           {s.simulation_enabled && <div className="row"><Link className="btn small" to="/lab">모의 외주 보기</Link></div>}</Panel>
         <Panel title="목표와 예산" aside={<FormButton className="btn small" label="고치기" title="목표와 예산" fields={[{ name: 'monthly_target_krw', label: '월 매출 목표(원)', type: 'number', step: '1', value: s.monthly_target_krw, full: true, hint: '이 컴퓨터의 데이터베이스에만 저장합니다.' }, { name: 'budget_krw', label: '월 비용 예산(원)', type: 'number', step: '1', value: s.budget_krw, full: true }]} onSubmit={(v) => send('PATCH', '/settings', v)} />}>
           <dl className="kv"><dt>월 매출 목표</dt><dd>{s.monthly_target_krw == null ? '입력 전' : won(s.monthly_target_krw)}</dd><dt>월 비용 예산</dt><dd>{s.budget_krw == null ? '입력 전' : won(s.budget_krw)}</dd></dl></Panel>
+        {phone_url && <Phone url={phone_url} />}
         <Panel title="주간 시간표" aside={<Link className="btn small" to="/calendar">일정에서 고치기</Link>}><p className="sub">본업과 개인 일정은 일정 화면에서 넣습니다. 본업 시간은 개입이 본업과 겹쳤는지 계산할 때도 씁니다.</p></Panel>
         <Panel title="둘러보기 예시" aside={has_demo ? <Act className="btn small" done="예시를 지웠습니다." run={() => send('DELETE', '/demo')}>지우기</Act> : <Act className="btn small" done="예시를 넣었습니다. 홈에서 '데모'를 고르세요." run={() => send('POST', '/demo')}>넣기</Act>}><p className="sub">만들어 낸 기록입니다. 데모 필터에서만 보이고 실제 통계에 더하지 않습니다.</p></Panel>
         <Panel title="백업과 복원"><p className="sub">모든 기록을 JSON 파일로 내려받습니다. 파일에 고객 대화와 금액이 들어 있으니 공개된 곳에 두지 마세요. 가상 고객의 비공개 조건은 넣지 않습니다.</p>
