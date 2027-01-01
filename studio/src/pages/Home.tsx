@@ -106,6 +106,7 @@ function Attention({ data }: { data: HomeData }) {
 
 function Body({ d, show, period }: { d: HomeData; show: string; period: string }) {
   const v = d.virtual
+  const target = useSession().settings.monthly_target_krw
   const stopped = d.nights.filter(broke).length
   const chart = (
     <Panel title={`${period} 작업 시간`}>
@@ -139,6 +140,8 @@ function Body({ d, show, period }: { d: HomeData; show: string; period: string }
           {d.cost_count > 0 && <small>실제 {won(d.cost_actual)}, 추정 {won(d.cost_estimate)}{d.cost_unknown > 0 && `, 금액 미확인 ${d.cost_unknown}건 제외`}</small>}
           {d.budget_krw != null && <><Bar value={d.month_cost} max={d.budget_krw} tone={d.month_cost > d.budget_krw ? 'over' : ''} label={`월 예산 ${won(d.budget_krw)} 중 ${won(d.month_cost)}`} />
             <small>이번 달 {won(d.month_cost)} / 예산 {won(d.budget_krw)}{d.month_cost > d.budget_krw && `, ${won(d.month_cost - d.budget_krw)} 초과`}</small></>}</div>
+        {!v && <div><h2>월 매출 목표</h2><strong className={target == null ? 'none' : ''}>{target == null ? '입력 전' : won(target)}</strong>
+          {target == null ? <Link to="/settings">목표 입력</Link> : <small>실제 입금은 외주 플랫폼에서 확인</small>}</div>}
         {v && <div><h2>{v.month.slice(5).replace(/^0/, '')}월 가상 인수액</h2><strong>{won(v.amount_krw)}</strong>
           {v.target_krw != null && <><Bar value={v.amount_krw} max={v.target_krw} label={`목표 ${won(v.target_krw)} 중 ${won(v.amount_krw)}`} /><small>목표 {won(v.target_krw)}</small></>}<small>실제 매출이 아님, {v.count}건</small></div>}
       </section>

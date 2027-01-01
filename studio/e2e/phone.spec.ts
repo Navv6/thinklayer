@@ -7,9 +7,10 @@ test.use({ launchOptions: { args: [`--host-resolver-rules=MAP ${HOST} 127.0.0.1`
 test('PC에서 만든 번호로 휴대폰을 연결하고 예산을 본 뒤 끊는다', async ({ browser, page, baseURL }) => {
   const phone = await browser.newContext({ storageState: { cookies: [], origins: [] }, baseURL: baseURL!.replace('127.0.0.1', HOST), viewport: { width: 360, height: 780 }, isMobile: true, hasTouch: true })
   try {
-    await page.request.patch('/api/settings', { data: { budget_krw: 150000 } })
+    await page.request.patch('/api/settings', { data: { budget_krw: 150000, monthly_target_krw: 3000000 } })
     await page.goto('/')
     await expect(page.getByText('이번 달 0원 / 예산 150,000원')).toBeVisible()
+    await expect(page.getByLabel('요약')).toContainText('월 매출 목표3,000,000원')
 
     const mobile = await phone.newPage()
     await mobile.goto('/')
@@ -23,6 +24,7 @@ test('PC에서 만든 번호로 휴대폰을 연결하고 예산을 본 뒤 끊�
     await mobile.getByLabel('연결 번호').fill(code)
     await mobile.getByRole('button', { name: '연결', exact: true }).click()
     await expect(mobile.getByText('이번 달 0원 / 예산 150,000원')).toBeVisible()
+    await expect(mobile.getByLabel('요약')).toContainText('월 매출 목표3,000,000원')
     expect(await mobile.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
     await mobile.goto('/settings')
     await expect(mobile.getByRole('heading', { name: '목표와 예산' })).toBeVisible()
