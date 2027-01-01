@@ -6,7 +6,7 @@ from collections import defaultdict
 from datetime import UTC, date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
-from ..store import StoreError
+from ..store import REVIEW, StoreError
 from .core import CLOSED, DEFAULTS, NEXT, PASSED, Studio, jsonable
 
 SEOUL = ZoneInfo(DEFAULTS["timezone"])
@@ -106,8 +106,8 @@ class Report:
     def _collected(cur, turns: list[dict]) -> list[dict]:
         """구간을 대화별로 묶고 그 대화가 남긴 ThinkLayer 실행을 붙인다. 최근 것이 먼저다."""
         runs = {r["id"]: r for r in cur.execute(
-            "SELECT r.id, r.goal, r.status, r.summary, r.next_step, r.task_ref, EXISTS (SELECT 1 FROM public.runs n WHERE n.continues_run_id = r.id) AS continued "
-            "FROM public.runs r WHERE r.id = ANY(%s)", [[n for t in turns for n in t["run_ids"]]])}
+            "SELECT r.id, r.goal, r.status, r.summary, r.next_step, r.task_ref, EXISTS (SELECT 1 FROM public.runs n WHERE n.continues_run_id = r.id) AS continued, "
+            f"v.review, v.reviewed_by, v.review_title FROM public.runs r {REVIEW}WHERE r.id = ANY(%s)", [[n for t in turns for n in t["run_ids"]]])}
         groups: dict[tuple, list[dict]] = defaultdict(list)
         for t in turns:
             groups[t["agent"], t["session_id"], t["run_id"]].append(t)
@@ -141,8 +141,7 @@ class Report:
         for r in rows:
             if not r.pop("has_before"):
                 r["before"] = latest.get((r["screen"], r["size"]))
-            if r["after"]:
-                latest[r["screen"], r["size"]] = r["after"]
+            latest[r["screen"], r["size"]] = r["after"]  # 직전 화면을 읽지 못했으면 더 오래된 화면과 비교하지 않는다
         return rows[::-1][:50]
 
     def _week(self, cur) -> Week:
@@ -350,7 +349,7 @@ class Report:
             entries = [e for e in self._all(cur, "time_entries") if e["is_demo"] == demo and (e["run_id"] in ids or (e["run_id"] is None and show in ("real", "demo")))]
             sessions = [x for x in self._all(cur, "sessions") if x["run_id"] in ids]
             turns = [t for t in self._turns(cur) if t["run_id"] in ids or (t["run_id"] is None and show == "real")]
-            costs = [c for c in self._all(cur, "costs") if c["run_id"] in ids or (c["run_id"] is None and show == "real")]
+            costs = [c for c in self._costs(cur) if c["run_id"] in ids or (c["run_id"] is None and show == "real")]
             days = []
             for i in range((today - start_day).days + 1):
                 d = start_day + timedelta(days=i)
@@ -469,7 +468,7 @@ class Report:
             entries = [e for e in self._all(cur, "time_entries") if e["is_demo"] == demo and (e["run_id"] in ids or (e["run_id"] is None and show in ("real", "demo")))]
             sessions = [x for x in self._all(cur, "sessions") if x["run_id"] in ids]
             sessions += [t for t in self._turns(cur) if t["run_id"] in ids or (t["run_id"] is None and show == "real")]
-            costs = [c for c in self._all(cur, "costs") if (c["run_id"] in ids or (c["run_id"] is None and show == "real"))
+            costs = [c for c in self._costs(cur) if (c["run_id"] in ids or (c["run_id"] is None and show == "real"))
                      and a.date() <= c["incurred_on"] < b.date()]
             weeks, cats, x = [], defaultdict(float), a
             while x < b:
@@ -491,11 +490,15 @@ class Report:
                                                                            "interventions", "work_minutes")}, "retro": r["retro"]} for r in ended],
             }
 
+    def _costs(self, cur) -> list[dict]:
+        """프로젝트 비용과 이 작업 공간의 공통 비용"""
+        return cur.execute("SELECT * FROM studio.costs WHERE workspace_id IS NULL OR workspace_id = %s ORDER BY id", [self.s.ws(cur)]).fetchall()
+
     def _ledger(self, cur, start: date, end: date) -> list[dict]:
         self.s.post_fixed(cur)
         return cur.execute("SELECT c.*, p.id AS project_id, p.title AS project_title FROM studio.costs c LEFT JOIN studio.runs r ON r.id = c.run_id "
-                           "LEFT JOIN studio.projects p ON p.id = r.project_id WHERE c.incurred_on >= %s AND c.incurred_on < %s AND NOT coalesce(r.is_demo, false) "
-                           "ORDER BY c.incurred_on DESC, c.id DESC", [start, end]).fetchall()
+                           "LEFT JOIN studio.projects p ON p.id = r.project_id WHERE coalesce(p.workspace_id, c.workspace_id) = %s AND c.incurred_on >= %s AND c.incurred_on < %s AND NOT coalesce(r.is_demo, false) "
+                           "ORDER BY c.incurred_on DESC, c.id DESC", [self.s.ws(cur), start, end]).fetchall()
 
     def ledger(self, month: str) -> dict:
         """한 달의 비용 명세와 등록한 월 고정비"""
@@ -503,7 +506,7 @@ class Report:
         with self.s.tx() as cur:
             year = self._ledger(cur, a.replace(month=1), a.replace(year=a.year + 1, month=1))
             return {"month": month, "entries": [c for c in year if a <= c["incurred_on"] < b], "year_total": sum(c["amount_krw"] or 0 for c in year),
-                    "fixed": cur.execute("SELECT * FROM studio.fixed_costs ORDER BY end_month IS NOT NULL, pay_day, id").fetchall(),
+                    "fixed": cur.execute("SELECT * FROM studio.fixed_costs WHERE workspace_id = %s ORDER BY end_month IS NOT NULL, pay_day, id", [self.s.ws(cur)]).fetchall(),
                     "budget_krw": self.s.settings(cur)["budget_krw"]}
 
     def ledger_csv(self, year: int) -> str:

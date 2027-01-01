@@ -27,11 +27,17 @@ export function Activity({ d }: { d: Detail }) {
 
 const SHOWN = 2
 
+/** 다른 에이전트나 사람이 확인한 결과. 이어서 한 실행이 있으면 마지막 실행만 확인하면 된다. */
+function review(r: Collected['records'][number]) {
+  if (r.review) return <small className={r.review === 'passed' ? undefined : 'bad'}>교차 검증 {r.review === 'passed' ? '통과' : '문제 발견'} · {AGENT[r.reviewed_by!] ?? r.reviewed_by} · {r.review_title}</small>
+  return !r.continued && (r.status === 'succeeded' || r.status === 'unverified') ? <small>교차 검증 전</small> : null
+}
+
 function Row({ s }: { s: Collected }) {
   const records = [...s.records].reverse()
   const rest = records.slice(SHOWN)
   const line = (r: Collected['records'][number]) => (
-    <span key={r.id} className="record"><b>{r.goal}</b><small>실행 {r.id} · {ENGINE_STATUS[r.status]}{r.summary && ` · ${r.summary}`}</small>{r.next_step && !r.continued && <small>다음: {r.next_step}</small>}</span>
+    <span key={r.id} className="record"><b>{r.goal}</b><small>실행 {r.id} · {ENGINE_STATUS[r.status]}{r.summary && ` · ${r.summary}`}</small>{r.next_step && !r.continued && <small>다음: {r.next_step}</small>}{review(r)}</span>
   )
   return (
     <div><span className="grow">

@@ -4,6 +4,10 @@ export type Fixture = {
   ask: (text: string) => string
   limit: (at?: number, message?: string) => string
   done: (at?: number) => string
+  /** 편집 도구로 파일을 바꾼 기록. */
+  edit: () => string
+  /** ThinkLayer 도구 호출과 결과. */
+  tool: (name: string, input: object, result?: object, failed?: boolean) => string
   /** 사람이 연 Orca 대화가 아닌 기록(하위 에이전트, 다른 앱). */
   notByUser: (id: string) => string[]
   /** 한도가 아닌 오류. */
@@ -33,6 +37,11 @@ export const fixtures: Record<string, Fixture> = {
       line({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text: '<environment_context>x' }, { type: 'input_text', text }] } }),
     limit: codexLimit,
     done: (at) => codexEnd({ last_agent_message: '완료' }, at),
+    edit: () => line({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'FileChange', changes: {} } } }),
+    tool: (name, input, result = { id: 1 }, failed = false) => {
+      const text = JSON.stringify(result)
+      return line({ type: 'event_msg', payload: { type: 'item_completed', item: { type: 'McpToolCall', server: 'thinklayer', tool: name, arguments: input, result: { content: [{ type: 'text', text }], structuredContent: { result: text }, isError: failed } } } })
+    },
     notByUser: (id) => [
       codexMeta(id, CWD, { thread_source: 'subagent' }) + codexLimit(),
       codexMeta(`${id}-app`, CWD, { originator: 'Codex Desktop' }) + codexLimit()
@@ -47,6 +56,10 @@ export const fixtures: Record<string, Fixture> = {
     ask: (text) => claudeRow('user', `<system-reminder>x</system-reminder>\n${text}`),
     limit: claudeLimit,
     done: (at) => claudeRow('assistant', [{ type: 'text', text: '완료' }], {}, at, { stop_reason: 'end_turn' }),
+    edit: () => claudeRow('assistant', [{ type: 'tool_use', id: 'e', name: 'Edit', input: {} }]),
+    tool: (name, input, result = { id: 1 }, failed = false) =>
+      claudeRow('assistant', [{ type: 'tool_use', id: 't', name: `mcp__thinklayer__${name}`, input }]) +
+      claudeRow('user', [{ type: 'tool_result', tool_use_id: 't', is_error: failed, content: JSON.stringify({ result: JSON.stringify(result) }) }]),
     notByUser: (id) => [
       claudeRow('user', '하위 작업', { sessionId: id, isSidechain: true }) + claudeLimit(undefined, undefined, { sessionId: id, isSidechain: true }),
       claudeRow('user', '다른 앱', { sessionId: `${id}-app`, entrypoint: 'claude-desktop' }) +

@@ -14,6 +14,12 @@ from .redact import redact
 
 # 한 에이전트가 같은 실패를 이만큼 겪으면 방법을 바꾸고, 그래도 안 되면 넘긴다
 CHANGE_METHOD, HAND_OFF = 2, 3
+# 실행 r을 다른 에이전트나 사람이 확인한 마지막 결과. 확인한 기록은 확인한 쪽의 실행에 남고 data로 r을 가리킨다
+REVIEW = ("LEFT JOIN LATERAL (SELECT e.outcome AS review, e.actor AS reviewed_by, e.title AS review_title FROM public.events e "
+          "WHERE e.project_id = r.project_id AND e.kind = 'verification' AND e.data->'reviews_run_id' = to_jsonb(r.id) "
+          "AND (e.actor_kind, e.actor) <> (r.actor_kind, r.actor) ORDER BY e.id DESC LIMIT 1) v ON true ")
+# 실행 r이 무언가를 만들거나 고쳤는가. 확인만 한 실행과 구분한다
+WORKED = "EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND e.kind IN ('change', 'ui_change', 'fix'))"
 FINAL_STATUSES = ("succeeded", "unverified", "failed", "blocked", "handed_off", "cancelled")
 
 
@@ -231,6 +237,12 @@ class Store:
             raise StoreError("INVALID", "failure에는 reproduce가 필요합니다. 명령이 없으면 다시 일으키는 순서를 적으세요.")
         if kind == "ui_change" and not all(isinstance((data or {}).get(k), str) and data[k].strip() for k in ("screen", "after")):
             raise StoreError("INVALID", "ui_change에는 data.screen(화면 이름)과 data.after(바꾼 뒤 화면 파일의 전체 경로)가 필요합니다.")
+        target = (data or {}).get("reviews_run_id")
+        if target is not None:
+            if kind != "verification" or type(target) is not int:
+                raise StoreError("INVALID", "data.reviews_run_id는 verification에만 쓰고 확인한 실행의 번호를 넣습니다.")
+            if run_id is None or not (reproduce or "").strip():
+                raise StoreError("INVALID", "교차 검증에는 내 실행의 run_id와 직접 실행한 확인 방법(reproduce)이 필요합니다.")
         if failure_id is not None and kind not in ("fix", "verification"):
             raise StoreError("INVALID", "failure_id는 fix와 verification에만 씁니다.")
         body = {"kind": kind, "title": redact(title), "detail": redact(detail), "run_id": run_id,
@@ -248,6 +260,15 @@ class Store:
                     return {"id": old["id"], "duplicate": True}
             if run_id is not None and self._run(cur, p, run_id)["status"] != "running":
                 raise StoreError("CONFLICT", "이미 끝난 실행입니다. 새 실행을 시작하세요.")
+            if target is not None:
+                mine = self._run(cur, p, run_id)
+                if (mine["actor_kind"], mine["actor"]) != (self.actor_kind, self.actor):
+                    raise StoreError("INVALID", f"실행 {run_id}은 {mine['actor']}의 실행입니다. 교차 검증은 내 실행에 남깁니다.")
+                done = self._run(cur, p, target)
+                if (done["actor_kind"], done["actor"]) == (self.actor_kind, self.actor):
+                    raise StoreError("INVALID", "자기가 한 실행은 교차 검증할 수 없습니다. 다른 에이전트나 사람이 확인해야 합니다.")
+                if done["status"] not in ("succeeded", "unverified"):
+                    raise StoreError("CONFLICT", f"실행 {target}은 {done['status']} 상태입니다. 작업을 마친 실행만 교차 검증합니다.")
             if failure_id is not None and not cur.execute(
                 "SELECT 1 FROM events WHERE project_id = %s AND id = %s AND kind = 'failure'", [p["id"], failure_id]
             ).fetchone():
@@ -262,6 +283,8 @@ class Store:
             out = {"id": row["id"], "duplicate": False}
             if kind == "failure" or outcome == "failed" and failure_id is not None:
                 out |= self._advice(cur, p, failure_id or row["id"])
+            elif target is not None and outcome == "failed":
+                out["next"] = "찾은 문제를 하나씩 failure로 기록하라. 그래야 다음 작업자가 get_context에서 본다."
             return out
 
     @staticmethod
@@ -330,8 +353,10 @@ class Store:
             if self._run(cur, p, run_id)["status"] != "running":
                 raise StoreError("CONFLICT", "이미 끝난 실행입니다.")
             if status == "succeeded":
-                last = cur.execute("SELECT outcome FROM events WHERE run_id = %s AND kind = 'verification' "
-                                   "ORDER BY id DESC LIMIT 1", [run_id]).fetchone()
+                # 남의 실행을 확인한 결과는 내가 바꾼 것의 근거가 아니다. 확인만 한 실행에서만 센다
+                last = cur.execute("SELECT e.outcome FROM events e JOIN runs r ON r.id = e.run_id WHERE r.id = %s AND e.kind = 'verification' "
+                                   f"AND (NOT e.data ? 'reviews_run_id' OR NOT {WORKED}) "
+                                   "ORDER BY e.id DESC LIMIT 1", [run_id]).fetchone()
                 if not last or last["outcome"] != "passed":
                     raise StoreError("INCOMPLETE", "마지막 검증이 통과하지 않았습니다. 검증을 기록하거나 unverified로 끝내세요.")
                 left = cur.execute("SELECT id FROM failures WHERE run_id = %s AND state <> 'resolved'", [run_id]).fetchall()
@@ -394,17 +419,25 @@ class Store:
                 f"SELECT {fcols} FROM failures WHERE project_id = %s AND state = 'resolved' ORDER BY id DESC LIMIT %s",
                 [p["id"], limit]).fetchall()
             runs = cur.execute(
-                "SELECT id, goal, task_ref, dispatch_ref, base_commit, continues_run_id, status, summary, next_step, "
-                "actor, started_at, ended_at FROM runs WHERE project_id = %(p)s "
-                "AND (%(t)s::text IS NULL OR task_ref = %(t)s) ORDER BY id DESC LIMIT %(n)s",
+                "SELECT r.id, r.goal, r.task_ref, r.dispatch_ref, r.base_commit, r.continues_run_id, r.status, r.summary, r.next_step, "
+                f"r.actor, r.started_at, r.ended_at, v.review, v.reviewed_by FROM runs r {REVIEW}WHERE r.project_id = %(p)s "
+                "AND (%(t)s::text IS NULL OR r.task_ref = %(t)s) ORDER BY r.id DESC LIMIT %(n)s",
                 {"p": p["id"], "t": task_ref, "n": limit}).fetchall()
+            # 이어서 한 실행이 있으면 마지막 것만, 남을 확인하기만 한 실행은 빼고 보여 준다
+            to_review = cur.execute(
+                f"SELECT r.id, r.goal, r.task_ref, r.base_commit, r.status, r.summary, r.actor FROM runs r {REVIEW}"
+                "WHERE r.project_id = %(p)s AND (%(t)s::text IS NULL OR r.task_ref = %(t)s) AND r.status IN ('succeeded', 'unverified') "
+                "AND v.review IS NULL AND (r.actor_kind, r.actor) <> (%(k)s, %(a)s) "
+                "AND NOT EXISTS (SELECT 1 FROM runs n WHERE n.continues_run_id = r.id) "
+                f"AND ({WORKED} OR NOT EXISTS (SELECT 1 FROM events e WHERE e.run_id = r.id AND e.data ? 'reviews_run_id')) ORDER BY r.id DESC LIMIT 5",
+                {"p": p["id"], "t": task_ref, "k": self.actor_kind, "a": self.actor}).fetchall()
             recent = cur.execute(
                 "SELECT id, run_id, kind, title, outcome, actor, created_at FROM events WHERE project_id = %(p)s "
                 "AND (%(t)s::text IS NULL OR run_id IN (SELECT id FROM runs WHERE project_id = %(p)s AND task_ref = %(t)s)) "
                 "ORDER BY id DESC LIMIT %(n)s", {"p": p["id"], "t": task_ref, "n": limit}).fetchall()
             return {"project": {k: p[k] for k in ("key", "name", "kind", "repo_url")}, "task_ref": task_ref,
                     "confirmed": confirmed, "pending": pending, "rejected": rejected, "unresolved_failures": unresolved,
-                    "unresolved_total": unresolved_total, "resolved_failures": resolved, "runs": runs,
+                    "unresolved_total": unresolved_total, "resolved_failures": resolved, "runs": runs, "to_review": to_review,
                     "recent_events": recent}
 
     def search(self, query: str, project: str | None = None, limit: int = 20) -> list[dict]:

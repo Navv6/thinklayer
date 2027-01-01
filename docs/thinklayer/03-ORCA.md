@@ -65,3 +65,11 @@ Orca의 **Hand Off to Agent**는 사람이 눌러야 한다. 한도에 걸린 �
 | 에이전트용 접속 정보가 아니라는 오류 | 관리자 URL 대신 `db agent-login` 출력값 사용 |
 | 프로젝트를 찾지 못함 | `thinklayer project list`와 `THINKLAYER_WORKSPACE` |
 | `from_actor`와 `to_actor`가 같음 | 프로세스 공유 설정을 끄고 새 채팅으로 다시 시험 |
+
+## 5. 교차 검증
+
+작업을 마친 뒤 같은 작업 공간에서 다른 에이전트를 열고 다음과 같이 지시한다.
+
+> ThinkLayer의 get_context에서 to_review를 보고 가장 최근 실행을 교차 검증해. 확정 사항과 맞는지 보고 시험을 직접 실행해. 파일은 고치지 말고 결과와 찾은 문제만 기록해.
+
+결과는 `reviews_run_id`로 원래 실행에 연결되고 Studio의 개발 탭에 나온다.

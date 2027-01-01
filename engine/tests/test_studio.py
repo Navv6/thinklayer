@@ -663,3 +663,66 @@ def test_cost_ledger_csv_and_old_backup(api):
     doc["tables"]["costs"] = [{k: v for k, v in c.items() if k not in ("vendor", "receipt", "vat_krw", "fixed_id", "month")} for c in doc["tables"]["costs"]]
     api.post("/restore", doc)
     assert api.get("/costs?month=2026-06")["fixed"] == []
+
+
+def test_fixed_cost_edits_keep_what_the_owner_wrote(api):
+    today = datetime.now(SEOUL).date()
+    month = f"{today:%Y-%m}"
+    url = f"/fixed-costs/{api.post('/fixed-costs', fixed())['id']}"
+    row = api.get(f"/costs?month={month}")["entries"][0]
+    api.patch(f"/costs/{row['id']}", {"category": "infra"})
+    api("PUT", url, fixed(amount_krw=30_000))
+    api("PUT", url, fixed(amount_krw=30_000, end_month="2026-03-01"))
+    kept = api.get(f"/costs?month={month}")["entries"]
+    assert [(c["category"], c["amount_krw"]) for c in kept] == [("infra", 20_000)]
+    assert api.get("/costs?month=2026-04")["entries"] == []
+
+    # 결제일을 옮기면 이번 달 기록도 옮긴다. 아직 오지 않은 날이면 그날까지 기록하지 않는다
+    moved = api.post("/fixed-costs", fixed(name="옮길 구독", start_month=f"{month}-01"))
+    api("PUT", f"/fixed-costs/{moved['id']}", fixed(name="옮길 구독", start_month=f"{month}-01", pay_day=31))
+    last = (today.replace(day=1) + timedelta(days=32)).replace(day=1) - timedelta(days=1)
+    rows = [c["incurred_on"] for c in api.get(f"/costs?month={month}")["entries"] if c["fixed_id"] == moved["id"]]
+    assert rows == ([str(last)] if today == last else [])
+
+
+def test_costs_stay_in_their_workspace(api):
+    mine = api.post("/fixed-costs", fixed())
+    desk = api.post("/costs", {"category": "other", "basis": "actual", "amount_krw": 11_000, "incurred_on": "2026-05-03", "note": "책상"})
+    before = api.get("/costs?month=2026-05")
+    other = Studio(api.owner, "studio-other", "owner")
+    other.ensure_workspace()
+    spy = Api(TestClient(create_app(other, "k"), base_url="http://127.0.0.1:8787", cookies={"studio_8787": "k"}))
+    seen = spy.get("/costs?month=2026-05")
+    assert (seen["entries"], seen["fixed"], seen["year_total"]) == ([], [], 0)
+    assert spy.get("/home")["month_cost"] in (0, None)
+    spy("PUT", f"/fixed-costs/{mine['id']}", fixed(), 404)
+    spy("DELETE", f"/fixed-costs/{mine['id']}", {}, 404)
+    spy.patch(f"/costs/{desk['id']}", {"note": "x"}, 404)
+    assert api.get("/costs?month=2026-05") == before
+    spy.get("/backup", 409)
+    spy.post("/restore", api.get("/backup"), 409)
+    assert api.get("/costs?month=2026-05") == before
+
+
+def test_cost_workspace_migration_keeps_existing_costs(urls):
+    """0007까지 쓰던 DB에 0008을 적용해도 비용이 남고 Studio의 작업 공간에 붙는다."""
+    from importlib.resources import files
+    sql = files("thinklayer").joinpath("migrations/0008_cost_workspace.sql").read_text("utf-8")
+    with psycopg.connect(urls[0]) as conn:
+        conn.execute("TRUNCATE studio.projects, studio.fixed_costs, studio.costs CASCADE")
+        conn.execute("ALTER TABLE studio.costs DROP COLUMN workspace_id")
+        conn.execute("ALTER TABLE studio.fixed_costs DROP COLUMN workspace_id")
+        ws = [conn.execute("INSERT INTO public.workspaces (key, name, kind) VALUES (%s, 'x', 'internal') ON CONFLICT (key) DO UPDATE SET name = 'x' RETURNING id", [k]).fetchone()[0]
+              for k in ("mig-a", "mig-b")]
+        conn.execute("INSERT INTO studio.projects (workspace_id, title, kind) VALUES (%s, '가상', 'internal')", [ws[1]])
+        conn.execute("INSERT INTO studio.fixed_costs (name, category, amount_krw, pay_day, start_month) VALUES ('구독', 'subscription', 1, 1, '2026-01-01')")
+        conn.execute("INSERT INTO studio.costs (category, basis, amount_krw, incurred_on) VALUES ('other', 'actual', 5, '2026-01-02')")
+        conn.execute(sql)
+        for table in ("fixed_costs", "costs"):
+            assert conn.execute(f"SELECT workspace_id FROM studio.{table}").fetchall() == [(ws[1],)]
+            conn.execute(f"ALTER TABLE studio.{table} DROP COLUMN workspace_id")
+        conn.execute("DROP TABLE studio_home")
+        conn.execute("INSERT INTO studio.projects (workspace_id, title, kind) VALUES (%s, '가상', 'internal')", [ws[0]])
+        with pytest.raises(psycopg.errors.RaiseException, match="주인을 알 수 없습니다"):
+            conn.execute(sql)
+        conn.rollback()

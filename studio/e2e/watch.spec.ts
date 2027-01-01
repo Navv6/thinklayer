@@ -34,6 +34,7 @@ test('에이전트 실행을 자동으로 모으고 바꾼 화면을 전후로 �
     await page.goto(`/projects/${made.project_id}?tab=develop`)
     await expect(page.getByText('대출 버튼을 찾기 쉽게 바꾸기')).toBeVisible()
     await expect(page.getByText('다음: 실제 휴대폰에서 확인')).toBeVisible()
+    await expect(page.getByText('교차 검증 통과 · Codex · 버튼이 한 손에 닿음')).toBeVisible()
     await expect(page.getByText('Claude Code · claude-demo')).toContainText('작업 0.5시간')
     await expect(page.getByText('검증 남음', { exact: true })).toBeVisible()
     expect(await fits()).toBe(true)

@@ -23,8 +23,30 @@ function findCli(): string {
 export const selector = (workspaceId: string) =>
   /^(identity|folder|id):/.test(workspaceId) ? workspaceId : `id:${workspaceId}`
 
+/** 셸을 거치지 않으므로 요청 문장이 명령으로 해석되지 않는다. */
+const cli = (args: string[]): Promise<any> =>
+  new Promise((resolve, reject) => {
+    execFile(findCli(), [...args, '--json'], { timeout: 60_000, windowsHide: true, encoding: 'utf8', maxBuffer: 20_000_000 }, (_, stdout) => {
+      try {
+        const reply = JSON.parse(stdout)
+        if (reply.ok) resolve(reply.result ?? {})
+        else reject(new Error(String(reply.error?.code ?? 'failed')))
+      } catch {
+        reject(new Error(`orca ${args[0]} ${args[1]} 실패`))
+      }
+    })
+  })
+
+export type Chat = { orcaId: string; agent: string; path: string; state: string; endedAt: number }
+
 /** 시작된 방식을 돌려준다. 시험에서는 `launcher.start`를 바꿔 끼운다. */
 export const launcher = {
+  chats: async (): Promise<Chat[]> =>
+    ((await cli(['worktree', 'ps'])).worktrees ?? []).flatMap((w: any) =>
+      (w.agents ?? []).filter((a: any) => a.orcaSessionId).map((a: any) => ({
+        orcaId: a.orcaSessionId, agent: a.agentType, path: w.path, state: a.state, endedAt: a.mainAgent?.stateStartedAt ?? 0
+      }))),
+  tell: async (orcaId: string, text: string): Promise<void> => void (await cli(['agent', 'send', `orca_session_id:${orcaId}`, text])),
   start: (agent: string, workspaceId: string, prompt: string): Promise<string> =>
     new Promise((resolve, reject) => {
       const args = ['agent', 'launch', '--agent', agent, '--surface', 'chat', '--worktree', selector(workspaceId), '--prompt', prompt, '--json']

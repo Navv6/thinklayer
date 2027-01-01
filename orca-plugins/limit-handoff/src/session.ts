@@ -17,6 +17,16 @@ export type Session = {
   limit: { at: number; until: number } | null
   /** 마지막으로 정상 완료한 시각(ms). */
   succeededAt: number
+  /** 마지막 요청을 받은 시각(ms). */
+  askedAt: number
+  /** 편집 도구로 마지막에 파일을 바꾼 시각(ms). */
+  changedAt: number
+  /** ThinkLayer가 같은 실패의 반복으로 넘기라고 답한 실행. 실행 번호 없이 기록한 실패는 프로젝트로 구분한다. */
+  repeatedIn: Set<string>
+  /** 마지막으로 끝낸 ThinkLayer 실행. */
+  run: { at: number; status: string; summary: string; next: string; repeated: boolean } | null
+  /** 결과를 기다리는 ThinkLayer 도구 호출. */
+  calls: Map<string, { tool: string; input: any }>
 }
 
 export type Rule = {
@@ -36,8 +46,13 @@ const KEEP_REQUESTS = 5
 export const keepRequests = (list: string[]) =>
   list.length > KEEP_REQUESTS ? [list[0], ...list.slice(1 - KEEP_REQUESTS)] : list
 
-export function asked(s: Session, text: string): void {
+/** 플러그인이 보낸 기록 요청. 사용자의 요청으로 세지 않는다. */
+export const EVIDENCE = '[근거 기록 요청]'
+
+export function asked(s: Session, text: string, at = Date.now()): void {
   s.limit = null
+  s.askedAt = at
+  if (text.trim().startsWith(EVIDENCE)) return
   s.requests = keepRequests([...s.requests, clip(text.trim(), 3000)])
 }
 
@@ -45,6 +60,32 @@ export function finished(s: Session, at: number, answer?: unknown): void {
   s.limit = null
   s.succeededAt = at
   if (answer) s.answer = clip(String(answer), 2000)
+}
+
+/** ThinkLayer 도구의 결과는 에이전트마다 다른 깊이로 감싸여 있다. 안쪽 객체를 찾는다. */
+function unwrap(value: unknown, depth = 0): any {
+  if (depth > 6 || value == null) return {}
+  if (typeof value === 'string') {
+    try {
+      return unwrap(JSON.parse(value), depth + 1)
+    } catch {
+      return {}
+    }
+  }
+  if (Array.isArray(value)) return unwrap(value[0], depth + 1)
+  const v = value as any
+  if ('id' in v) return v
+  return unwrap(v.result ?? v.structuredContent ?? v.text ?? v.content, depth + 1)
+}
+
+/** 성공한 ThinkLayer 도구 호출. */
+export function recorded(s: Session, tool: string, input: any, result: unknown, at: number): void {
+  if (tool === 'record_event') {
+    if (unwrap(result).hand_off === true) s.repeatedIn.add(input?.run_id == null ? `project:${input?.project}` : String(input.run_id))
+  } else if (tool === 'finish_run') {
+    const repeated = [String(input?.run_id), `project:${input?.project}`].filter((key) => s.repeatedIn.delete(key)).length > 0
+    s.run = { at, status: String(input?.status ?? ''), summary: clip(String(input?.summary ?? ''), 1500), next: clip(String(input?.next_step ?? ''), 1500), repeated }
+  }
 }
 
 const FALLBACK_MS = 5 * 60 * 60_000
@@ -105,7 +146,7 @@ export function scanSessions(rule: Rule, since: number, known: Map<string, Sessi
         let s = known.get(file)
         if (!s) {
           if (statSync(file).mtimeMs < since) continue
-          s = { agent: rule.id, file, offset: 0, id: '', cwd: '', byUser: false, requests: [], answer: '', limit: null, succeededAt: 0 }
+          s = { agent: rule.id, file, offset: 0, id: '', cwd: '', byUser: false, requests: [], answer: '', limit: null, succeededAt: 0, askedAt: 0, changedAt: 0, repeatedIn: new Set(), run: null, calls: new Map() }
           known.set(file, s)
         }
         readNew(s, rule)

@@ -4,13 +4,14 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { mockHost, mountWorker } from 'orca/testing'
 import { rules } from './agents'
-import { launcher } from './launch'
+import { files } from './evidence'
+import { launcher, type Chat } from './launch'
 import * as main from './worker'
 
 const CAPABILITIES = ['workspace:read', 'agent:read', 'agent:launch', 'notifications:show', 'storage:own', 'settings:own']
 const WORKSPACE = { id: 'w1', kind: 'worktree', name: 'demo', path: 'C:/work/demo', branch: 'main', hostId: 'local' }
 
-export async function setup(options: { storage?: any; settings?: any; fail?: (agent: string) => Error | undefined } = {}) {
+export async function setup(options: { storage?: any; settings?: any; fail?: (agent: string) => Error | undefined; guide?: string } = {}) {
   const home = mkdtempSync(join(tmpdir(), 'limit-handoff-'))
   process.env.CODEX_HOME = join(home, 'codex')
   process.env.CLAUDE_CONFIG_DIR = join(home, 'claude')
@@ -23,15 +24,24 @@ export async function setup(options: { storage?: any; settings?: any; fail?: (ag
     if (error) throw error
     return 'structured'
   }
+  const demo = join(home, 'demo')
+  mkdirSync(demo)
+  writeFileSync(join(demo, 'AGENTS.md'), options.guide ?? '끝낼 때 finish_run을 부른다')
+  const chats: Chat[] = []
+  const told: { orcaId: string; text: string }[] = []
+  const shell = { changed: false }
+  launcher.chats = async () => chats
+  launcher.tell = async (orcaId, text) => void told.push({ orcaId, text })
+  files.changedBetween = async () => shell.changed
   const host = mockHost({
     capabilities: CAPABILITIES,
     storage: options.storage ?? { since: Date.now() - 60_000 },
     settings: { enabled: true, agents: 'claude, codex', ...options.settings },
-    results: { 'workspace.list': { workspaces: [WORKSPACE], truncated: false }, 'agents.list': { agents: [] } }
+    results: { 'workspace.list': { workspaces: [WORKSPACE, { ...WORKSPACE, id: 'w2', path: demo }], truncated: false }, 'agents.list': { agents: [] } }
   })
   const worker = await mountWorker(main, { host })
   return {
-    host, worker, home, launches,
+    host, worker, home, launches, demo, chats, told, shell,
     write: (agent: string, name: string, text: string) => writeFileSync(path(agent, name), text),
     append: (agent: string, name: string, text: string) => appendFileSync(path(agent, name), text),
     scan: () => worker.command('scan'),

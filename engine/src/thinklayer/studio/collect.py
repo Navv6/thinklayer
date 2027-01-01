@@ -8,7 +8,7 @@ import json
 import os
 import re
 import threading
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -235,22 +235,23 @@ class Collector:
         now = datetime.now(UTC)
         for s in logs:
             own = [real[r] for t in s.turns for r in t.runs if r in real]
+            if not own and any(t.runs for t in s.turns):
+                continue  # 다른 작업 공간이나 다른 DB에 실행을 남긴 대화
             project = own[0] if own else folders.get(folder(s.cwd), (None, None))[1]
             if project is None:
                 continue
-            for t in s.turns:
-                project = next((real[r] for r in t.runs if r in real), project)
-                result = t.result or ("interrupted" if now - t.ended_at > IDLE else "running")
-                row = (project, t.ended_at, result, t.model or s.model, [n for n, at in t.runs if (n, at) in real])
-                if s.saved.get(t.started_at) == row:
+            for t, start, end, project, runs in segments(s.turns, real, project):
+                result = ("done" if end < t.ended_at else t.result) or ("interrupted" if now - t.ended_at > IDLE else "running")
+                row = (project, end, result, t.model or s.model, runs)
+                if s.saved.get(start) == row:
                     continue
                 # 갈라진 대화는 앞부분이 복사되므로 처음 가져온 세션의 것만 둔다.
                 cur.execute(
                     "INSERT INTO studio.agent_turns AS a (workspace_id, agent, session_id, started_at, project_id, ended_at, result, model, run_ids) "
                     "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT (workspace_id, agent, started_at) DO UPDATE SET project_id = excluded.project_id, "
                     "ended_at = excluded.ended_at, result = excluded.result, model = excluded.model, run_ids = excluded.run_ids "
-                    "WHERE a.session_id = excluded.session_id", [ws, s.agent, s.session_id, t.started_at, *row])
-                s.saved[t.started_at] = row
+                    "WHERE a.session_id = excluded.session_id", [ws, s.agent, s.session_id, start, *row])
+                s.saved[start] = row
 
     @staticmethod
     def _screens(cur, ws: int) -> None:
@@ -283,6 +284,25 @@ class Collector:
                 for s in self.logs.values():
                     s.saved.clear()  # 되돌려진 저장을 다시 한다
             stop.wait(EVERY_SECONDS)
+
+
+def segments(turns: list[Turn], real: dict, project: int | None) -> Iterator[tuple[Turn, datetime, datetime, int, list[int]]]:
+    """구간을 프로젝트별로 나눈다. 한 요청에서 다른 프로젝트의 실행을 시작하면 그 시각에서 자른다.
+
+    다른 작업 공간의 실행을 시작한 뒤부터 이 작업 공간의 실행을 다시 시작할 때까지는 뺀다.
+    """
+    for t in turns:
+        project = real.get(t.runs[0]) if t.runs else project
+        start, runs = t.started_at, []
+        for run in t.runs:
+            if real.get(run) != project:
+                cut = min(max(run[1], start), t.ended_at)
+                if cut > start and project is not None:
+                    yield t, start, cut, project, runs
+                start, project, runs = cut, real.get(run), []
+            runs.append(run[0])
+        if project is not None:
+            yield t, start, t.ended_at, project, runs
 
 
 def folder(cwd: str) -> str:

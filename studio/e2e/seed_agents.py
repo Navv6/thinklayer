@@ -23,6 +23,9 @@ with psycopg.connect(url) as conn:
 worker.record_event("library", "ui_change", "대출 버튼을 아래로 옮김", "엄지로 누르기 쉬운 자리다.", run["id"], data={
     "screen": "홈", "size": "360x780", "before": str(out / "before.png"), "after": str(out / "after.png")})
 worker.finish_run("library", run["id"], "unverified", "버튼 위치를 바꿈", "실제 휴대폰에서 확인")
+reviewer = Store(url, key, "codex")
+check = reviewer.start_run("library", "대출 버튼 교차 검증")
+reviewer.record_event("library", "verification", "버튼이 한 손에 닿음", run_id=check["id"], outcome="passed", reproduce="npm test", data={"reviews_run_id": run["id"]})
 
 reply = json.dumps({"result": json.dumps({"id": run["id"], "status": "running", "started_at": str(at)})})
 rows = [(0, "user", "가상 요청", {}), (0, "assistant", [{"type": "tool_use", "id": "t", "name": "mcp__thinklayer__start_run", "input": {}}], {"id": "a"}),

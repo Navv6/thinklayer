@@ -146,6 +146,43 @@ def test_long_silence_is_not_work(env):
     assert [(r["result"], r["t"]) for r in rows] == [("done", 10 * MIN), ("interrupted", 5 * MIN), ("done", 0 * MIN)]
 
 
+def test_other_workspace_and_second_project(env):
+    """다른 작업 공간의 대화는 빼고, 한 요청에서 두 프로젝트를 다루면 시간과 기록을 나눈다."""
+    s, worker, c, tmp, made = env
+    owner = Store(s.url, s.workspace, "owner", "human")
+    owner.add_project("two", "둘째", "product")
+    client = Store(s.url, f"{s.workspace}-c", "owner", "human")
+    client.add_workspace("고객", "client")
+    client.add_project("job", "외주", "client")
+    c.patch(f"/api/projects/{made['project_id']}", json={"engine_key": "lib"})
+    first, second = worker.start_run("lib", "도서관 일"), worker.start_run("two", "둘째 일")
+    at, reply = begin(env, first, 60)
+    cut, reply2 = begin(env, second, 54)
+    path = tmp / "claude/projects/a.jsonl"
+    claude_log(path, "x", "C:/x", at, reply)
+    rows = [json.loads(line) for line in path.read_text("utf-8").splitlines()]
+    call = claude("x", "C:/x", "assistant", [{"type": "tool_use", "id": "t2", "name": "mcp__thinklayer__start_run", "input": {}}], id="m3", model="claude-x")
+    done = claude("x", "C:/x", "user", [{"type": "tool_result", "tool_use_id": "t2", "content": json.dumps({"result": reply2})}])
+    write(path, [(at, r) for r in rows[:3]] + [(cut, call), (cut, done), (at + 10 * MIN, rows[3])])
+    theirs, reply3 = begin(env, Store(s.url, client.workspace, "claude").start_run("job", "고객 일"), 30)
+    claude_log(tmp / "claude/projects/b.jsonl", "client", "C:/x", theirs, reply3)
+    # 한 요청에서 고객 일로 넘어가면 그때부터는 내부 시간이 아니다
+    third, fourth = worker.start_run("lib", "섞인 일"), Store(s.url, client.workspace, "claude").start_run("job", "섞인 고객 일")
+    at4, reply4 = begin(env, third, 20)
+    cut4, reply5 = begin(env, fourth, 15)
+    mixed = tmp / "claude/projects/c.jsonl"
+    claude_log(mixed, "mixed", "C:/x", at4, reply4)
+    rows = [json.loads(line) for line in mixed.read_text("utf-8").splitlines()]
+    done = claude("mixed", "C:/x", "user", [{"type": "tool_result", "tool_use_id": "t2", "content": json.dumps({"result": reply5})}])
+    write(mixed, [(at4, r) for r in rows[:3]] + [(cut4, {**call, "sessionId": "mixed"}), (cut4, done), (at4 + 10 * MIN, rows[3])])
+    for _ in range(2):
+        Collector(s).scan()
+    got = c.get(f"/api/projects/{made['project_id']}").json()["collected"]
+    assert [(x["session_id"], [r["goal"] for r in x["records"]], round(x["hours"] * 60)) for x in got] == [
+        ("mixed", ["섞인 일"], 5), ("x", ["도서관 일"], 6)]
+    assert [x["key"] for x in c.get("/api/home?period=30d").json()["unlinked"]] == ["two"]
+
+
 def test_screens(env):
     s, worker, c, tmp, made = env
     url = f"/api/projects/{made['project_id']}"
@@ -165,6 +202,10 @@ def test_screens(env):
     last, second, first = c.get(url).json()["screens"]
     assert first["before"] is None and second["before"] == first["after"]
     assert last["before"] is None and last["after"] is None
+    (tmp / "3.png").write_bytes(PNG + b"3")
+    change("직전 화면을 읽지 못함", after=str(tmp / "3.png"))
+    Collector(s).scan()
+    assert c.get(url).json()["screens"][0]["before"] is None
     r = c.get(f"/api/screens/{second['after']}")
     assert r.content == PNG + b"2" and r.headers["content-type"] == "image/png"
     other = Studio(s.url, "collect-other", "owner")

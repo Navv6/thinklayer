@@ -32,7 +32,7 @@ export interface Task { id: number; run_id: number; title: string; est_hours: nu
 export interface AgentSession { id: number; run_id: number; project_id: number; project_title: string; agent: string; started_at: string; ended_at: string; wait_minutes: number; result: string; checkpoint: string; note: string; reference: string; source: string }
 export interface Collected {
   agent: string; session_id: string; run_id: number; model: string; started_at: string; ended_at: string; hours: number; turns: number; result: string
-  records: { id: number; goal: string; status: string; summary: string; next_step: string; task_ref: string | null; continued: boolean }[]
+  records: { id: number; goal: string; status: string; summary: string; next_step: string; task_ref: string | null; continued: boolean; review: 'passed' | 'failed' | null; reviewed_by: string | null; review_title: string | null }[]
 }
 export interface ScreenChange { id: number; title: string; detail: string; actor: string; created_at: string; screen: string; size: string; before: number | null; after: number | null }
 export interface TestResult { id: number; result: 'pass' | 'fail'; actual: string; evidence: string; reviewer: string; created_at: string }

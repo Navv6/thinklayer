@@ -21,12 +21,20 @@ def _columns(cur) -> dict[str, dict[str, str]]:
     return out
 
 
+def _alone(s: Studio, cur) -> None:
+    """백업은 Studio 기록 전체를 담고 복원은 전체를 바꾼다. 다른 작업 공간의 기록이 있으면 섞이거나 지워진다."""
+    if cur.execute("SELECT 1 FROM (SELECT workspace_id FROM studio.projects UNION ALL SELECT workspace_id FROM studio.fixed_costs "
+                   "UNION ALL SELECT workspace_id FROM studio.costs) x WHERE workspace_id <> %s LIMIT 1", [s.ws(cur)]).fetchone():
+        raise StoreError("CONFLICT", "이 DB에 다른 작업 공간의 Studio 기록이 있어 Studio 백업과 복원을 쓸 수 없습니다. 전체 DB 백업(pg_dump)을 쓰세요.")
+
+
 def export(s: Studio) -> dict:
     with s.tx() as cur:
         cur.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+        _alone(s, cur)
         data = {t: cur.execute(f"SELECT * FROM studio.{t} ORDER BY id").fetchall() for t in TABLES}
-        for p in data["projects"]:
-            del p["workspace_id"]
+        for row in (row for rows in data.values() for row in rows):
+            row.pop("workspace_id", None)
         return jsonable({"format": "navv6-studio", "version": FORMAT, "exported_at": datetime.now(UTC), "settings": s.settings(cur), "tables": data})
 
 
@@ -58,13 +66,14 @@ def restore(s: Studio, doc: dict) -> dict:
     """지금 기록을 모두 지우고 바꾼다. 하나라도 실패하면 원래대로 돌아간다."""
     with s.tx() as cur:
         cols = _check(cur, doc)
+        _alone(s, cur)
         ws = cur.execute("SELECT id FROM public.workspaces WHERE key = %s", [s.workspace]).fetchone()["id"]
         cur.execute(sql.SQL("TRUNCATE {} CASCADE").format(sql.SQL(", ").join(sql.Identifier("studio", t) for t in TABLES)))
         links = []
         for t in TABLES:
             for row in doc["tables"][t]:
                 row = dict(row)
-                if t == "projects":
+                if t in ("projects", "fixed_costs") or t == "costs" and row.get("run_id") is None:
                     row["workspace_id"] = ws
                 for ref in ("baseline_run_id", "depends_on"):  # 뒤에 오는 행을 가리킬 수 있어 마지막에 잇는다
                     if row.get(ref) is not None:

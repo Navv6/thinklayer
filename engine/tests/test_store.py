@@ -163,6 +163,85 @@ def test_handoff_between_agents(ws):
     assert codex.get_context("docent", "task_7")["runs"][0]["continues_run_id"] == first
 
 
+def test_cross_review_by_another_agent(ws, urls):
+    human, claude = ws
+    codex = replace(claude, actor="codex")
+    first = claude.start_run("docent", "검색 구현", task_ref="t")["id"]
+    mine = codex.start_run("docent", "검색 교차 검증")["id"]
+
+    def check(store, run, target, outcome="passed", **kw):
+        return store.record_event("docent", kw.pop("kind", "verification"), "직접 실행해 확인", run_id=run, outcome=outcome,
+                                  data={"reviews_run_id": target}, **{"reproduce": "pytest -q", **kw})
+
+    def waiting(store):
+        return [r["id"] for r in store.get_context("docent")["to_review"]]
+
+    assert code(check, codex, mine, first) == "CONFLICT"  # 아직 진행 중
+    claude.finish_run("docent", first, "unverified", "구현 완료")
+    assert waiting(codex) == [first] and waiting(claude) == []
+    assert code(check, codex, mine, first, reproduce=" ") == "INVALID"
+    assert code(check, codex, None, first) == "INVALID"
+    assert code(check, codex, mine, str(first)) == "INVALID"
+    assert code(check, codex, mine, True) == "INVALID"
+    assert code(check, codex, mine, 10**9) == "NOT_FOUND"
+    assert code(check, codex, mine, first, None, kind="note") == "INVALID"
+    own = claude.start_run("docent", "내 작업 확인")["id"]
+    assert code(check, claude, own, first) == "INVALID"  # 자기 작업
+
+    # 규칙을 거치지 않고 넣은 자기 검증도 교차 검증으로 치지 않는다
+    with psycopg.connect(urls[0]) as conn:
+        conn.execute("INSERT INTO events (workspace_id, project_id, run_id, kind, title, outcome, data, actor_kind, actor) "
+                     "SELECT workspace_id, project_id, id, 'verification', 'x', 'passed', jsonb_build_object('reviews_run_id', id), 'agent', 'claude' "
+                     "FROM runs WHERE id = %s", [first])
+
+    def review():
+        return next((r["review"], r["reviewed_by"]) for r in claude.get_context("docent")["runs"] if r["id"] == first)
+
+    assert review() == (None, None)
+    assert "failure" in check(codex, mine, first, "failed")["next"]
+    assert review() == ("failed", "codex")
+    assert "next" not in check(codex, mine, first)
+    assert review() == ("passed", "codex") and waiting(codex) == []
+    codex.finish_run("docent", mine, "succeeded", "확인함")
+    assert waiting(claude) == []  # 확인만 한 실행을 다시 확인하지 않는다
+
+
+def test_review_is_not_evidence_for_own_work(ws):
+    _, claude = ws
+    codex = replace(claude, actor="codex")
+    done = claude.start_run("docent", "구현")["id"]
+    claude.finish_run("docent", done, "unverified", "끝")
+    other = claude.start_run("docent", "무관한 작업")["id"]
+
+    def review(run):
+        return codex.record_event("docent", "verification", "확인", run_id=run, outcome="passed", reproduce="pytest", data={"reviews_run_id": done})
+
+    assert code(review, other) == "INVALID"  # 남의 실행에 붙이면 그 작업의 성공 근거가 된다
+    assert code(claude.finish_run, "docent", other, "succeeded", "끝") == "INCOMPLETE"
+    both = codex.start_run("docent", "구현하며 확인")["id"]
+    codex.record_event("docent", "change", "검색 수정", run_id=both)
+    review(both)
+    assert code(codex.finish_run, "docent", both, "succeeded", "끝") == "INCOMPLETE"
+    codex.record_event("docent", "verification", "내 시험", run_id=both, outcome="passed")
+    review(both)
+    codex.finish_run("docent", both, "succeeded", "끝")
+    assert [r["id"] for r in claude.get_context("docent")["to_review"]] == [both]
+
+    only = codex.start_run("docent", "확인만")["id"]
+    codex.record_event("docent", "verification", "시험 통과", run_id=only, outcome="passed")
+    codex.record_event("docent", "verification", "문제 있음", run_id=only, outcome="failed", reproduce="pytest", data={"reviews_run_id": done})
+    assert code(codex.finish_run, "docent", only, "succeeded", "끝") == "INCOMPLETE"
+
+
+def test_only_the_last_run_of_a_chain_waits_for_review(ws):
+    human, claude = ws
+    first = claude.start_run("docent", "구현")["id"]
+    claude.finish_run("docent", first, "unverified", "절반")
+    last = claude.start_run("docent", "마무리", continues_run_id=first)["id"]
+    claude.finish_run("docent", last, "unverified", "끝")
+    assert [r["id"] for r in human.get_context("docent")["to_review"]] == [last]
+
+
 def test_idempotency(ws):
     _, agent = ws
     a = agent.record_event("docent", "note", "한 번", data={"n": 1}, idempotency_key="k")

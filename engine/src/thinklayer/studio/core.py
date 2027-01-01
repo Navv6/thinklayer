@@ -266,6 +266,9 @@ class Studio:
                     "VALUES (%s,%s,%s,%s,%s,%s,%s,%s)",
                     [run_id, entity, entity_id, action, title, _db(jsonable(before)), _db(jsonable(after)), redact(reason)])
 
+    def ws(self, cur) -> int:
+        return cur.execute("SELECT id FROM public.workspaces WHERE key = %s", [self.workspace]).fetchone()["id"]
+
     def settings(self, cur) -> dict:
         return {**DEFAULTS, **cur.execute("SELECT data FROM studio.settings").fetchone()["data"]}
 
@@ -600,7 +603,7 @@ class Studio:
     def common_cost(self, body: Cost) -> dict:
         """어느 프로젝트에도 속하지 않는 비용(공통 구독, 서버 등)"""
         with self.tx() as cur:
-            row = self._insert(cur, "costs", {"run_id": None, **redact(body.model_dump())})
+            row = self._insert(cur, "costs", {"run_id": None, "workspace_id": self.ws(cur), **redact(body.model_dump())})
             self.audit(cur, None, "costs", row["id"], "create", body.note)
             return row
 
@@ -610,20 +613,20 @@ class Studio:
         """결제일이 지난 달마다 비용을 한 번 기록한다. 31일이 없는 달은 말일에 낸 것으로 본다."""
         today = datetime.now(ZoneInfo(DEFAULTS["timezone"])).date()
         cur.execute(
-            "INSERT INTO studio.costs (run_id, category, basis, amount_krw, incurred_on, note, vendor, receipt, vat_krw, fixed_id, month) "
-            "SELECT NULL, f.category, CASE WHEN f.varies THEN 'estimate' ELSE 'actual' END, f.amount_krw, d.due, f.name, f.vendor, f.receipt, f.vat_krw, f.id, g.m::date "
+            "INSERT INTO studio.costs (workspace_id, category, basis, amount_krw, incurred_on, note, vendor, receipt, vat_krw, fixed_id, month) "
+            "SELECT f.workspace_id, f.category, CASE WHEN f.varies THEN 'estimate' ELSE 'actual' END, f.amount_krw, d.due, f.name, f.vendor, f.receipt, f.vat_krw, f.id, g.m::date "
             "FROM studio.fixed_costs f CROSS JOIN LATERAL generate_series(f.start_month::timestamp, least(%s::date, f.end_month)::timestamp, '1 month') g(m) "
             "CROSS JOIN LATERAL (SELECT least(g.m::date + f.pay_day - 1, (g.m + interval '1 month - 1 day')::date) AS due) d "
-            "WHERE d.due <= %s ON CONFLICT (fixed_id, month) DO NOTHING", [today, today])
+            "WHERE f.workspace_id = %s AND d.due <= %s ON CONFLICT (fixed_id, month) DO NOTHING", [today, self.ws(cur), today])
 
     def save_fixed(self, body: FixedCost, fixed_id: int | None = None) -> dict:
-        """금액을 바꾸면 이번 달부터 적용한다. 지난달 기록과 직접 고친 기록은 그대로 둔다."""
+        """금액이나 결제일을 바꾸면 이번 달부터 적용한다. 지난달 기록과 직접 고친 기록은 그대로 둔다."""
         v = redact(body.model_dump())
         for k in ("start_month", "end_month"):
             v[k] = v[k] and v[k].replace(day=1)
         with self.tx() as cur:
             if fixed_id is None:
-                row = self._insert(cur, "fixed_costs", v)
+                row = self._insert(cur, "fixed_costs", {"workspace_id": self.ws(cur), **v})
                 self.audit(cur, None, "fixed_costs", row["id"], "create", body.name, after=v)
             else:
                 self.post_fixed(cur)
@@ -632,12 +635,9 @@ class Studio:
                     raise StoreError("INVALID", "시작한 달은 바꿀 수 없습니다. 잘못 등록했다면 삭제하고 다시 등록하세요.")
                 row = self._update(cur, "fixed_costs", fixed_id, v)
                 month = datetime.now(ZoneInfo(DEFAULTS["timezone"])).date().replace(day=1)
-                cur.execute("UPDATE studio.costs SET category = %s, basis = %s, amount_krw = %s, note = %s, vendor = %s, receipt = %s, vat_krw = %s "
-                            "WHERE fixed_id = %s AND month = %s AND (amount_krw, basis, note, vendor, receipt) = (%s, %s, %s, %s, %s) AND vat_krw IS NOT DISTINCT FROM %s",
-                            [v["category"], self._basis(v), v["amount_krw"], v["name"], v["vendor"], v["receipt"], v["vat_krw"], fixed_id, month,
-                             old["amount_krw"], self._basis(old), old["name"], old["vendor"], old["receipt"], old["vat_krw"]])
-                if v["end_month"]:
-                    cur.execute("DELETE FROM studio.costs WHERE fixed_id = %s AND month > %s", [fixed_id, v["end_month"]])
+                # 이번 달과 마지막 달 뒤의 자동 기록을 지우면 아래 post_fixed가 바뀐 내용으로 다시 남긴다. 사람이 고친 기록은 지우지 않는다
+                cur.execute("DELETE FROM studio.costs c WHERE fixed_id = %s AND (month = %s OR month > %s) AND NOT EXISTS (SELECT 1 FROM studio.audit_log a "
+                            "WHERE a.entity = 'costs' AND a.entity_id = c.id AND a.action = 'update')", [fixed_id, month, v["end_month"]])
                 diff = [k for k in v if v[k] != old[k]]
                 self.audit(cur, None, "fixed_costs", fixed_id, "update", body.name, {k: old[k] for k in diff}, {k: v[k] for k in diff})
             self.post_fixed(cur)
@@ -652,13 +652,8 @@ class Studio:
             self.audit(cur, None, "fixed_costs", fixed_id, "delete", old["name"], before={**old, "costs": n})
             return {"costs": n}
 
-    @staticmethod
-    def _basis(fixed: dict) -> str:
-        return "estimate" if fixed["varies"] else "actual"
-
-    @staticmethod
-    def _fixed(cur, fixed_id: int) -> dict:
-        row = cur.execute("SELECT * FROM studio.fixed_costs WHERE id = %s FOR UPDATE", [fixed_id]).fetchone()
+    def _fixed(self, cur, fixed_id: int) -> dict:
+        row = cur.execute("SELECT * FROM studio.fixed_costs WHERE id = %s AND workspace_id = %s FOR UPDATE", [fixed_id, self.ws(cur)]).fetchone()
         if not row:
             raise StoreError("NOT_FOUND", "월 고정비가 없습니다.")
         return row
@@ -669,7 +664,7 @@ class Studio:
             raise StoreError("FORBIDDEN", "이 기록은 고치지 않고 새로 추가합니다.")
         with self.tx() as cur:
             old = cur.execute(f"SELECT * FROM studio.{table} WHERE id = %s", [row_id]).fetchone()
-            if not old:
+            if not old or (old["run_id"] is None and old["workspace_id"] != self.ws(cur)):
                 raise StoreError("NOT_FOUND", "기록이 없습니다.")
             if old["run_id"] is not None:  # 공통 비용은 프로젝트에 속하지 않는다
                 self.editable(cur, old["run_id"], closed_ok=kind in AFTER_CLOSE)

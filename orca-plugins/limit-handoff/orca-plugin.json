@@ -2,8 +2,8 @@
   "manifestVersion": 2,
   "id": "limit-handoff",
   "name": "한도 자동 인계",
-  "version": "0.2.0",
-  "description": "에이전트가 사용 한도에 걸리면 같은 작업 공간에서 다음 에이전트를 시작해 작업을 이어 간다.",
+  "version": "0.3.0",
+  "description": "에이전트가 사용 한도에 걸리거나 같은 실패를 반복하면 다음 에이전트가 이어받고, 기록 없이 끝난 작업에는 근거를 요청한다.",
   "engines": {
     "orca": ">=1.4.300"
   },
@@ -52,6 +52,13 @@
         "type": "string",
         "default": "claude, codex",
         "maxLength": 200
+      },
+      {
+        "key": "evidence",
+        "title": "파일을 바꾸고 기록하지 않으면 기록 요청",
+        "description": "AGENTS.md나 CLAUDE.md가 finish_run을 요구하는 저장소에서만 확인한다. 한 번 요청한 뒤에도 기록이 없으면 근거 없는 작업으로 표시한다.",
+        "type": "boolean",
+        "default": true
       }
     ],
     "statusBarItems": [
