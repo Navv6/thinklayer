@@ -89,20 +89,37 @@ def test_cli_approve_and_context(ws, urls):
     assert r.returncode == 1 and "CONFLICT" in r.stderr
 
 
-@pytest.mark.parametrize("command,expected", [("exit 3", "open"), ("true", "resolved")])
+@pytest.mark.parametrize("command,expected", [("exit 3", "open"), ("exit 0", "resolved")])
 def test_replay(ws, urls, command, expected):
     human, agent = ws
     fid = agent.record_event("docent", "failure", "실패", reproduce=command)["id"]
     args = (urls[0], human.workspace, "replay", "docent", str(fid))
     assert run(*args).returncode == 2
     assert len(human.get_context("docent")["recent_events"]) == 1
-    assert run(*args, "--yes").returncode == 0
+    result = run(*args, "--yes")
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["exit_code"] == (0 if expected == "resolved" else 3)
     assert human.get_failure("docent", fid)["state"] == expected
     assert human.get_context("docent")["recent_events"][0]["outcome"] == ("passed" if expected == "resolved" else "failed")
 
 
-def test_replay_does_not_record_missing_command(ws, urls):
+@pytest.mark.skipif(os.name != "nt", reason="cmd.exe 종료 코드")
+@pytest.mark.parametrize("code", [1, 126, 127, 9009])
+def test_replay_windows_exit_code(ws, urls, code):
     human, agent = ws
-    fid = agent.record_event("docent", "failure", "실패", reproduce="no-such-command-xyz")["id"]
-    assert run(urls[0], human.workspace, "replay", "docent", str(fid), "--yes").returncode == 1
+    command = f"echo error 1>&2 & cmd /d /c exit {code}"
+    fid = agent.record_event("docent", "failure", "실패", reproduce=command)["id"]
+    result = run(urls[0], human.workspace, "replay", "docent", str(fid), "--yes")
+    assert result.returncode == 0
+    assert json.loads(result.stdout)["exit_code"] == code
+    assert human.get_context("docent")["recent_events"][0]["outcome"] == "failed"
+
+
+@pytest.mark.parametrize("command", ["no-such-command-xyz", "echo ok && no-such-command-xyz",
+                                     "no-such-directory-xyz/no-such-command-xyz"])
+def test_replay_does_not_record_missing_command(ws, urls, command):
+    human, agent = ws
+    fid = agent.record_event("docent", "failure", "실패", reproduce=command)["id"]
+    result = run(urls[0], human.workspace, "replay", "docent", str(fid), "--yes")
+    assert result.returncode == 1 and "INCOMPLETE" in result.stderr
     assert len(human.get_context("docent")["recent_events"]) == 1

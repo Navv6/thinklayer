@@ -91,6 +91,28 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
+def _windows_command_missing(command: str, stderr: str) -> bool:
+    if not stderr:
+        return False
+    # cmd /c는 없는 명령에도 1을 반환한다. Windows 표시 언어에 맞는 오류 문구를 얻는다.
+    shell = os.environ.get("COMSPEC") or os.path.join(os.environ["SystemRoot"], "System32", "cmd.exe")
+
+    def diagnostic(probe: str) -> str:
+        return subprocess.run(
+            [shell, "/d", "/c", probe], capture_output=True,
+            text=True, errors="replace", check=False,
+        ).stderr.strip()
+
+    # ?는 Windows 파일 이름에 쓸 수 없다.
+    prefix, marker, suffix = diagnostic("?").partition("?")
+    if marker and suffix and stderr.endswith(suffix) and prefix in stderr[:-len(suffix)]:
+        return True
+    if "\\" in command or "/" in command:
+        missing_path = diagnostic(r"cd .\__thinklayer_missing_directory__")
+        return bool(missing_path and stderr.endswith(missing_path))
+    return False
+
+
 def _replay(store: Store, args) -> int:
     failure = store.get_failure(args.project, args.failure_id)
     command = failure["reproduce"]
@@ -105,8 +127,15 @@ def _replay(store: Store, args) -> int:
                               timeout=args.timeout, check=False)
     except subprocess.TimeoutExpired:
         raise StoreError("INCOMPLETE", "시간이 초과되어 결과를 기록하지 않았습니다.") from None
-    # 126/127은 명령을 실행하지 못한 것이므로 재현 여부를 판단할 수 없다.
-    if done.returncode in (126, 127):
+    except OSError as e:
+        if os.name != "nt":
+            raise
+        raise StoreError("INCOMPLETE", f"명령을 실행하지 못해 기록하지 않았습니다: {e}") from None
+    if os.name == "nt":
+        missing = done.returncode == 1 and _windows_command_missing(command, done.stderr.rstrip())
+    else:
+        missing = done.returncode in (126, 127)
+    if missing:
         raise StoreError("INCOMPLETE", f"명령을 실행하지 못해 기록하지 않았습니다: {done.stderr.strip()[-300:]}")
     passed = done.returncode == 0
     output = redact(done.stdout + done.stderr)[-4000:]
