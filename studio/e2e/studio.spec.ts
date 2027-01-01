@@ -235,9 +235,9 @@ test('실험을 끄면 진행할 수 없고 기록은 읽을 수 있다', async 
 test('휴대폰에서 읽는 순서, 입력칸 크기, 가려짐을 확인한다', async ({ browser }) => {
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, storageState: 'test-results/login.json' })
   await page.goto('/?show=demo')
-  await expect(page.getByRole('heading', { name: /결정할 일/ })).toBeVisible()
-  const heads = await page.locator('.panel h2').evaluateAll((els) => els.map((e) => ({ text: e.textContent!, top: e.getBoundingClientRect().top })).filter((h) => /결정할 일|진행 중인|오늘 일정/.test(h.text)))
-  expect(heads.map((h) => h.text.replace(/ \d+$/, ''))).toEqual(['결정할 일', '진행 중인 프로젝트', '오늘 일정'])
+  await expect(page.getByRole('heading', { name: /확인할 일/ })).toBeVisible()
+  const heads = await page.locator('.panel h2').evaluateAll((els) => els.map((e) => ({ text: e.textContent!, top: e.getBoundingClientRect().top })).filter((h) => /확인할 일|진행 중인|작업 시간/.test(h.text)))
+  expect(heads.map((h) => h.text.replace(/ \d+$/, ''))).toEqual(['확인할 일', '진행 중인 프로젝트', '이번 주 작업 시간'])
   expect(heads.map((h) => h.top)).toEqual(heads.map((h) => h.top).sort((a, b) => a - b))
   await page.goto('/projects/new')
   const sizes = await page.locator('input:visible, textarea:visible').evaluateAll((els) => els.map((e) => parseFloat(getComputedStyle(e).fontSize)))
@@ -260,4 +260,28 @@ test('고정된 머리글이 포커스를 가리지 않는다', async ({ page })
   await target.evaluate((e) => e.scrollIntoView({ block: 'nearest' }))
   const head = (await page.locator('.runhead').boundingBox())!
   expect((await target.boundingBox())!.y).toBeGreaterThanOrEqual(head.y + head.height)
+})
+
+test('나란한 카드는 위아래 끝이 맞고 같은 문제는 한 번만 나온다', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 })
+  const demo = (await call(page.request, 'GET', '/projects?show=demo')).find((r: { project_title: string; label: string }) => r.project_title.includes('성적서') && r.label === '실행 2')
+  const run = `/projects/${demo.project_id}?run=${demo.id}`
+  for (const path of ['/?show=demo', '/analytics?show=demo', run, ...['requirements', 'develop', 'delivery', 'profit'].map((t) => `${run}&tab=${t}`)]) {
+    await page.goto(path)
+    await expect(page.locator('.cols2').first(), path).toBeVisible()
+    const uneven = await page.locator('.cols2').evaluateAll((grids) => grids.flatMap((g) => {
+      const rows = new Map<number, number[]>()
+      for (const c of g.children) {
+        const last = (c.matches('.panel') ? c : c.lastElementChild!).getBoundingClientRect()
+        const top = Math.round(c.getBoundingClientRect().top)
+        rows.set(top, [...(rows.get(top) ?? []), Math.round(last.bottom)])
+      }
+      return [...rows.values()].filter((b) => Math.max(...b) - Math.min(...b) > 1)
+    }))
+    expect(uneven, path).toEqual([])
+  }
+  await page.goto('/?show=demo')
+  const list = page.locator('.panel', { has: page.getByRole('heading', { name: /확인할 일/ }) })
+  await expect(list.getByRole('link', { name: /검증 실패/ })).toHaveCount(1)
+  await expect(list.getByRole('link', { name: /검증 실패.*막힘.*밤 작업/ })).toHaveCount(1)
 })

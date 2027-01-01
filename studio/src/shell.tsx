@@ -90,7 +90,7 @@ export function Shell() {
       <div className="body">
         <Loaded state={state}>{(s) => (
           <Ctx.Provider value={s}>
-            <div className="topbar"><Finder />{s.timer ? <RunningTimer timer={s.timer} /> : <StartTimer />}<NavLink to="/projects/new" className="btn primary"><Plus size={18} /><span>새 프로젝트</span></NavLink></div>
+            <div className="topbar"><Finder />{s.timer ? <RunningTimer timer={s.timer} /> : <StartTimer />}<NavLink to="/projects/new" className="btn"><Plus size={18} /><span>새 프로젝트</span></NavLink></div>
             <main id="main" tabIndex={-1}><Outlet /></main>
           </Ctx.Provider>
         )}</Loaded>

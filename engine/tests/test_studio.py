@@ -566,3 +566,11 @@ def test_script_type_does_not_depend_on_os_registry(tmp_path):
     code = ("import mimetypes; mimetypes.add_type('text/plain', '.js'); import thinklayer.studio.web;"
             "assert mimetypes.guess_type('a.js')[0] == 'text/javascript'")
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def test_home_lists_only_tasks_that_need_attention(api):
+    ref = internal(api)
+    today = datetime.now(SEOUL).date()
+    for title, due in (("지난 일", today - timedelta(days=1)), ("오늘 일", today), ("나중 일", today + timedelta(days=3)), ("기한 없음", None)):
+        api.post(f"/runs/{ref['run_id']}/tasks", {"title": title, "due_date": due and due.isoformat()})
+    assert [t["title"] for t in api.get("/home")["tasks"]] == ["지난 일", "오늘 일"]

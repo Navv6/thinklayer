@@ -308,15 +308,12 @@ class Report:
                         savings.append(s["hours"])
             active = [r for r in runs if r["status"] not in CLOSED]
             tasks = cur.execute("SELECT t.*, p.title AS project_title, r.project_id FROM studio.tasks t JOIN studio.runs r ON r.id = t.run_id "
-                                "JOIN studio.projects p ON p.id = r.project_id WHERE t.run_id = ANY(%s) AND t.status <> 'done' AND r.status <> ALL(%s) "
-                                "ORDER BY t.due_date NULLS LAST, t.id", [list(ids), list(CLOSED)]).fetchall()
+                                "JOIN studio.projects p ON p.id = r.project_id WHERE t.run_id = ANY(%s) AND (t.status = 'blocked' OR (t.status <> 'done' AND t.due_date <= %s)) AND r.status <> ALL(%s) "
+                                "ORDER BY t.due_date NULLS LAST, t.id", [list(ids), today, list(CLOSED)]).fetchall()
             fails = cur.execute(
                 "SELECT x.id, x.actual, x.created_at, t.title, t.run_id, r.project_id, p.title AS project_title FROM studio.test_results x "
                 "JOIN studio.tests t ON t.id = x.test_id JOIN studio.runs r ON r.id = t.run_id JOIN studio.projects p ON p.id = r.project_id "
-                "WHERE x.result = 'fail' AND NOT EXISTS (SELECT 1 FROM studio.test_results n WHERE n.test_id = x.test_id AND n.id > x.id) AND t.run_id = ANY(%s) AND x.created_at >= %s ORDER BY x.id DESC LIMIT 5", [list(ids), since]).fetchall()
-            recent = cur.execute(
-                "SELECT l.*, r.project_id, p.title AS project_title FROM studio.audit_log l JOIN studio.runs r ON r.id = l.run_id "
-                "JOIN studio.projects p ON p.id = r.project_id WHERE l.run_id = ANY(%s) ORDER BY l.id DESC LIMIT 8", [list(ids)]).fetchall()
+                "WHERE x.result = 'fail' AND NOT EXISTS (SELECT 1 FROM studio.test_results n WHERE n.test_id = x.test_id AND n.id > x.id) AND t.run_id = ANY(%s) AND r.status <> ALL(%s) ORDER BY x.id DESC", [list(ids), list(CLOSED)]).fetchall()
             inbox = [x for x in self.s.inbox(demo) if (x["type"] == "proposal" and show == "real") or (x["type"] != "proposal" and (
                 x["run_id"] if x["type"] == "change" else x["id"]) in ids)]
             nights = [{**x, "project_id": by_id[x["run_id"]]["project_id"], "project_title": by_id[x["run_id"]]["project_title"]} for x in sessions
@@ -325,14 +322,13 @@ class Report:
                 "days": days, "direct_hours": round(sum(d["direct"] for d in days), 2), "agent_hours": round(sum(d["agent"] for d in days), 2),
                 "saved_hours": round(sum(savings), 2) if savings else None, "saved_count": len(savings),
                 "available_hours": week.free_hours(since, now), "available_set": any(b["kind"] == "available" for b in week.blocks),
-                "available_left": week.free_hours(now, local(today - timedelta(days=today.weekday()) + timedelta(days=7))),
                 "cost_actual": sum(c["amount_krw"] or 0 for c in in_period if c["basis"] == "actual"),
                 "cost_estimate": sum(c["amount_krw"] or 0 for c in in_period if c["basis"] == "estimate"),
                 "cost_unknown": sum(c["amount_krw"] is None for c in in_period), "cost_count": len(in_period),
                 "budget_krw": settings["budget_krw"], "virtual": self._virtual(cur, runs, settings, week) if show in ("simulation", "demo") else None,
                 "projects": [{**self._brief(r), **{k: m[r["id"]][k] for k in ("direct_hours", "risks", "blocked", "checks_passed", "checks_total")}} for r in active],
-                "inbox": inbox, "today": self._day(week, today), "tasks": tasks[:6], "blocked": [t for t in tasks if t["status"] == "blocked"],
-                "failures": fails, "recent": recent, "nights": nights,
+                "inbox": inbox, "today": self._day(week, today), "tasks": [t for t in tasks if t["status"] != "blocked"], "blocked": [t for t in tasks if t["status"] == "blocked"],
+                "failures": fails, "nights": nights,
             }
 
     @staticmethod
