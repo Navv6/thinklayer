@@ -1,5 +1,7 @@
 """기록 서비스. CLI와 MCP가 같은 규칙을 쓴다."""
 
+import re
+from collections import Counter
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -10,6 +12,8 @@ from psycopg.types.json import Jsonb
 
 from .redact import redact
 
+# 한 에이전트가 같은 실패를 이만큼 겪으면 방법을 바꾸고, 그래도 안 되면 넘긴다
+CHANGE_METHOD, HAND_OFF = 2, 3
 FINAL_STATUSES = ("succeeded", "unverified", "failed", "blocked", "handed_off", "cancelled")
 
 
@@ -223,6 +227,10 @@ class Store:
             raise StoreError("INVALID", "outcome(passed/failed)은 verification에만, 그리고 반드시 필요합니다.")
         if kind == "fix" and failure_id is None:
             raise StoreError("INVALID", "fix에는 고친 실패의 failure_id가 필요합니다.")
+        if kind == "failure" and not (reproduce or "").strip():
+            raise StoreError("INVALID", "failure에는 reproduce가 필요합니다. 명령이 없으면 다시 일으키는 순서를 적으세요.")
+        if kind == "ui_change" and not all(isinstance((data or {}).get(k), str) and data[k].strip() for k in ("screen", "after")):
+            raise StoreError("INVALID", "ui_change에는 data.screen(화면 이름)과 data.after(바꾼 뒤 화면 파일의 전체 경로)가 필요합니다.")
         if failure_id is not None and kind not in ("fix", "verification"):
             raise StoreError("INVALID", "failure_id는 fix와 verification에만 씁니다.")
         body = {"kind": kind, "title": redact(title), "detail": redact(detail), "run_id": run_id,
@@ -251,7 +259,63 @@ class Store:
                 [p["workspace_id"], p["id"], run_id, failure_id, kind, body["title"], body["detail"], outcome,
                  body["reproduce"], Jsonb(body["data"]), idempotency_key, self.actor_kind, self.actor],
             ).fetchone()
-            return {"id": row["id"], "duplicate": False}
+            out = {"id": row["id"], "duplicate": False}
+            if kind == "failure" or outcome == "failed" and failure_id is not None:
+                out |= self._advice(cur, p, failure_id or row["id"])
+            return out
+
+    @staticmethod
+    def _repeats(cur, project_id: int) -> dict[int, Counter]:
+        """해결되지 않은 실패마다 에이전트별로 몇 번 겪었는지 센다. 재현 명령이나 제목이 같으면 같은 실패다.
+
+        처음 기록한 실패와, 고친 뒤 다시 실패한 검증을 한 번씩 센다. 사람이 확인하려고 재현한 것은 세지 않는다.
+        """
+        rows = cur.execute(
+            "SELECT f.id, f.title, f.reproduce, e.actor FROM failures f JOIN events e ON e.id = f.id "
+            "OR (e.parent_id = f.id AND e.kind = 'verification' AND e.outcome = 'failed') "
+            "WHERE f.project_id = %s AND f.state <> 'resolved' AND e.actor_kind = 'agent' ORDER BY e.id", [project_id]).fetchall()
+        group: dict[tuple[str, str], Counter] = {}
+        out: dict[int, Counter] = {}
+        for r in rows:
+            keys = [(k, " ".join((r[k] or "").lower().split())) for k in ("reproduce", "title")]
+            found = [group[k] for k in keys if k[1] and k in group]
+            count = out.get(r["id"]) or (found[0] if found else Counter())
+            for other in found:  # 명령으로 묶인 실패와 제목으로 묶인 실패가 이어지면 하나로 합친다
+                if other is not count:
+                    count.update(other)
+                    group = {k: count if c is other else c for k, c in group.items()}
+                    out = {i: count if c is other else c for i, c in out.items()}
+            count[r["actor"]] += 1
+            group |= {k: count for k in keys if k[1]}
+            out[r["id"]] = count
+        return out
+
+    def _advice(self, cur, p: dict, failure_id: int) -> dict:
+        """반복 횟수, 비슷한 실패를 해결한 기록, 다음 행동. 없으면 넣지 않는다."""
+        f = cur.execute("SELECT title, reproduce FROM events WHERE id = %s", [failure_id]).fetchone()
+        words = list(dict.fromkeys(re.findall(r"\w{2,}", f["title"].lower())))
+        past = cur.execute(
+            "SELECT p.key AS project, x.id, x.title, x.fix_title, x.fix_detail FROM (SELECT f.*, "
+            "(SELECT count(*) FROM unnest(%(w)s::text[]) w WHERE strpos(lower(concat_ws(' ', f.title, f.detail)), w) > 0) AS score "
+            "FROM failures f WHERE f.workspace_id = %(ws)s AND f.state = 'resolved' AND f.fix_title IS NOT NULL) x "
+            "JOIN projects p ON p.id = x.project_id WHERE x.reproduce = %(r)s OR x.score >= %(min)s "
+            "ORDER BY (x.reproduce IS NOT DISTINCT FROM %(r)s) DESC, x.score DESC, x.id DESC LIMIT 3",
+            {"w": words, "ws": p["workspace_id"], "r": f["reproduce"], "min": max(2, (len(words) + 1) // 2)}).fetchall()
+        out: dict = {"past_fixes": past} if past else {}
+        tried = self._repeats(cur, p["id"]).get(failure_id, Counter())
+        mine = tried[self.actor]
+        if tried.total() < 2:
+            return out
+        out |= {"times": tried.total(), "tried_by": dict(tried)}
+        stuck = [a for a, n in tried.items() if a != self.actor and n >= HAND_OFF]
+        if mine >= HAND_OFF:
+            out["hand_off"] = True  # Orca 플러그인이 세션 기록에서 이 값을 읽어 다른 에이전트에게 넘긴다
+            out["next"] = ("방법을 바꿔도 실패했다. summary에 시도한 방법과 원인을 적고 finish_run을 blocked로 끝내라. "
+                           + (f"{', '.join(stuck)}도 막혔으므로 next_step에는 사람이 정할 것을 질문으로 적어라." if stuck
+                              else "next_step에는 아직 해 보지 않은 방법을 적어라. 다른 에이전트가 이어받는다."))
+        elif mine >= CHANGE_METHOD or stuck:
+            out["next"] = "같은 실패가 반복된다. 앞에서 쓴 방법을 다시 쓰지 말고 past_fixes와 이전 기록의 원인을 확인한 뒤 다른 방법을 써라."
+        return out
 
     def finish_run(self, project: str, run_id: int, status: str, summary: str, next_step: str = "") -> dict:
         """실행을 끝낸다. 통과한 검증이 없으면 succeeded로 끝낼 수 없다."""
@@ -319,6 +383,10 @@ class Store:
             unresolved = cur.execute(
                 f"SELECT {fcols} FROM failures WHERE project_id = %s AND state <> 'resolved' ORDER BY id DESC LIMIT %s",
                 [p["id"], limit]).fetchall()
+            repeats = self._repeats(cur, p["id"])
+            for f in unresolved:
+                if repeats.get(f["id"], Counter()).total() > 1:
+                    f |= {"times": repeats[f["id"]].total(), "tried_by": dict(repeats[f["id"]])}
             unresolved_total = cur.execute(
                 "SELECT count(*) AS n FROM failures WHERE project_id = %s AND state <> 'resolved'", [p["id"]]
             ).fetchone()["n"]

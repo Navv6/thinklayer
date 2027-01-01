@@ -202,3 +202,51 @@ def test_secrets_are_redacted_before_saving(ws):
     row = agent.get_failure("docent", eid)
     assert token not in str(row)
     assert "보통 문장은 그대로" == redact("보통 문장은 그대로")
+
+
+def test_failure_needs_a_way_to_reproduce(ws):
+    for bad in (None, "", "  "):
+        with pytest.raises(StoreError, match="reproduce"):
+            ws[1].record_event("docent", "failure", "실패", reproduce=bad)
+
+
+def test_repeated_failure_changes_method_then_hands_off(ws):
+    human, claude = ws
+    codex = replace(claude, actor="codex")
+    first = claude.record_event("docent", "failure", "로그인 시험 시간 초과", reproduce="pytest  -k login")
+    assert set(first) == {"id", "duplicate"}
+    human.record_event("docent", "verification", "재현", failure_id=first["id"], outcome="failed")  # 사람의 확인은 세지 않는다
+    claude.record_event("docent", "fix", "대기 시간을 늘림", failure_id=first["id"])
+    second = claude.record_event("docent", "verification", "다시 시간 초과", failure_id=first["id"], outcome="failed")
+    assert (second["times"], second["tried_by"]) == (2, {"claude": 2}) and "다른 방법" in second["next"]
+    third = claude.record_event("docent", "failure", "또 멈춤", reproduce="PYTEST -k login")  # 제목이 달라도 명령이 같다
+    assert "hand_off" not in second and third["hand_off"] is True
+    assert third["times"] == 3 and "blocked" in third["next"] and "다른 에이전트" in third["next"]
+    assert {f["times"] for f in claude.get_context("docent")["unresolved_failures"]} == {3}
+
+    taken = codex.record_event("docent", "failure", "로그인 시험 시간 초과", reproduce="pytest -k login -x")  # 명령이 달라도 제목이 같다
+    assert taken["tried_by"] == {"claude": 3, "codex": 1} and "다른 방법" in taken["next"]
+    for _ in range(2):
+        last = codex.record_event("docent", "verification", "실패", failure_id=taken["id"], outcome="failed")
+    assert "사람이 정할 것" in last["next"]
+    # 다른 프로젝트의 같은 이름은 섞이지 않고, 해결하면 처음부터 다시 센다
+    assert "times" not in claude.record_event("atlas", "failure", "로그인 시험 시간 초과", reproduce="pytest -k login")
+    for fid in (first["id"], third["id"], taken["id"]):
+        claude.record_event("docent", "fix", "가짜 시계를 씀", "실제 시간을 기다리지 않음", failure_id=fid)
+        claude.record_event("docent", "verification", "통과", failure_id=fid, outcome="passed")
+    again = claude.record_event("docent", "failure", "로그인 시험 시간 초과", reproduce="pytest -k login")
+    assert "times" not in again and again["past_fixes"][0]["fix_title"] == "가짜 시계를 씀"
+
+
+def test_past_fixes_need_shared_words_and_stay_in_the_workspace(ws, urls):
+    human, agent = ws
+    fid = agent.record_event("atlas", "failure", "모바일 카드 버튼 가림", reproduce="a")["id"]
+    agent.record_event("atlas", "fix", "여백 추가", failure_id=fid)
+    agent.record_event("atlas", "verification", "통과", failure_id=fid, outcome="passed")
+    assert agent.record_event("docent", "failure", "모바일 목록 버튼 가림", reproduce="b")["past_fixes"][0]["project"] == "atlas"
+    assert "past_fixes" not in agent.record_event("docent", "failure", "모바일 로그인 오류", reproduce="c")
+    other = f"{human.workspace}-x"
+    boss = replace(human, workspace=other)
+    boss.add_workspace("다른 고객", "client")
+    boss.add_project("site", "x", "client")
+    assert "past_fixes" not in replace(agent, workspace=other).record_event("site", "failure", "모바일 카드 버튼 가림", reproduce="a")
