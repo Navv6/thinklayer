@@ -1,11 +1,12 @@
 import { AlertTriangle, Lock } from 'lucide-react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
-import { send, useApi } from '../api'
+import { refresh, send, useApi } from '../api'
 import { CLOSED, day, dayTime, activity, ENV, FLOW, hrs, STATUS, won } from '../format'
 import { RunningTimer, StartTimer, useSession } from '../shell'
 import type { Detail, Status } from '../types'
 import { Act, Chip, Empty, FormButton, Loaded, Panel, Risk, StatusChip } from '../ui'
 import Drafts from './Drafts'
+import ProjectActions from './ProjectActions'
 import { BuildTab, ChatTab, DecisionsTab, DeliveryTab, PlanTab, ProfitTab, RequirementsTab, RetroTab, TestsTab } from './tabs'
 
 const TABS: [string, string][] = [['overview', '개요'], ['drafts', '외주 초안'], ['requirements', '요구사항'], ['chat', '대화'], ['plan', '계획'], ['develop', '개발'], ['decisions', '결정'], ['tests', '테스트'], ['delivery', '납품'], ['profit', '수익성'], ['retro', '회고']]
@@ -34,7 +35,8 @@ function View({ d, tab }: { d: Detail; tab: string }) {
     <>
       <div className="runhead">
         <div className="head"><h1>{run.project_title}</h1><StatusChip status={run.status} paused={run.paused} /><Risk items={d.metrics.risks} />{run.kind === 'simulation' && <Chip tone="info">모의 외주{run.blind === 'practice' ? ' 연습용' : run.blind === 'unblinded' ? ' 비블라인드' : ''}</Chip>}
-          {timer?.run_id === run.id ? <RunningTimer timer={timer} /> : !timer && !d.readonly && <StartTimer runId={run.id} />}</div>
+          {timer?.run_id === run.id ? <RunningTimer timer={timer} /> : !timer && !d.readonly && <StartTimer runId={run.id} />}
+          {!run.is_demo && <ProjectActions id={run.project_id} title={run.project_title} goal={run.goal} gone={() => { go('/projects', { replace: true }); setTimeout(refresh) }} />}</div>
         <div className="meta"><span>{run.scenario_key ? <>가상 <b>{run.virtual_day}일차</b>{run.due_vday != null && ` / 납기 ${run.due_vday}일차`}</> : <>마감 <b>{run.due_at ? day(run.due_at) : '없음'}</b></>}</span>
           <span>직접 <b>{hrs(d.metrics.direct_hours)}</b>{run.target_hours && ` / 목표 ${hrs(run.target_hours)}`}{run.cap_hours && `, 상한 ${hrs(run.cap_hours)}`}</span>
           <span>검증 <b>{d.metrics.checks_passed} / {d.metrics.checks_total}</b></span>{run.kind !== 'internal' && <span>계약 <b>{won(run.contract_krw)}</b></span>}

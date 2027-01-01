@@ -509,6 +509,39 @@ def test_agents_cannot_read_studio(urls, api):
         conn.rollback()
 
 
+def test_project_can_be_renamed_and_deleted_with_its_records(api):
+    a, b = internal(api, "지울 것"), internal(api, "남길 것")
+    path = f"/projects/{a['project_id']}"
+    api.patch(path, {"title": "새 이름", "goal": "새 목표"})
+    assert (detail(api, a)["run"]["project_title"], detail(api, a)["run"]["goal"]) == ("새 이름", "새 목표")
+    api.patch(path, {"goal": None})
+    assert detail(api, a)["run"]["goal"] == ""
+    for bad in ({"title": "  "}, {"title": None}, {"kind": "live"}):
+        api.patch(path, bad, 422)
+    api.post(f"/runs/{a['run_id']}/tasks", {"title": "작업"})
+    spend(api, a["run_id"], 1, 1)
+    spend(api, b["run_id"], 1, 2)
+    assert api.get(f"{path}/contents") == {"runs": 1, "tasks": 1, "times": 1, "costs": 0, "artifacts": 0}
+    api.post("/time/start", {"run_id": a["run_id"], "category": "build"})
+    api("DELETE", path, {}, 409)
+    api.post("/time/stop")
+    assert api("DELETE", path, {})["times"] == 2
+    api.get(path, 404)
+    api("DELETE", path, {}, 404)
+    api.patch(path, {"title": "x"}, 404)
+    assert [r["project_title"] for r in api.get("/projects")] == ["남길 것"]
+    with psycopg.connect(api.owner) as conn:
+        assert conn.execute("SELECT count(*) FROM studio.time_entries").fetchone()[0] == 1
+        assert conn.execute("SELECT title, before->>'times' FROM studio.audit_log WHERE entity = 'project' AND action = 'delete'").fetchone() == ("새 이름", "2")
+        other = conn.execute("INSERT INTO public.workspaces (key, name, kind) VALUES ('other-studio', 'x', 'internal') ON CONFLICT (key) DO UPDATE SET name = 'x' RETURNING id").fetchone()[0]
+        foreign = conn.execute("INSERT INTO studio.projects (workspace_id, title, kind) VALUES (%s, '다른 공간', 'internal') RETURNING id", [other]).fetchone()[0]
+    api("DELETE", f"/projects/{foreign}", {}, 404)
+    api.post("/demo")
+    demo = api.get("/projects?show=demo")[0]["project_id"]
+    api("DELETE", f"/projects/{demo}", {}, 403)
+    api.patch(f"/projects/{demo}", {"title": "x"}, 403)
+
+
 def test_records_cannot_link_across_runs(api):
     a, b = internal(api, "가"), internal(api, "나")
     req = api.post(f"/runs/{a['run_id']}/requirements", {"title": "가의 것"})

@@ -239,6 +239,9 @@ def create_app(studio: Studio, key: str, remote_host: str | None = None) -> Star
 
     # 프로젝트와 실행
     api("/api/projects", "POST")(lambda r, b: studio.create_project(core.NewProject(**b)))
+    api("/api/projects/{id:int}", "PATCH")(lambda r, b: studio.patch_project(pid(r), core.ProjectPatch(**b)))
+    api("/api/projects/{id:int}", "DELETE")(lambda r, b: studio.delete_project(pid(r)))
+    api("/api/projects/{id:int}/contents")(lambda r, b: studio.project_contents(pid(r)))
     tracking = "/api/runs/{id:int}/tasks/{tid:int}/trace"
     api(tracking)(lambda r, b: trace.trace(studio, pid(r), pid(r, "tid")))
     api(tracking, "POST")(lambda r, b: trace.trace(studio, pid(r), pid(r, "tid"), b))

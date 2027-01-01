@@ -3,6 +3,7 @@ import { useApi } from '../api'
 import { CLOSED, day, FLOW, hrs, STATUS, won } from '../format'
 import { useSession } from '../shell'
 import type { ProjectRow } from '../types'
+import ProjectActions from './ProjectActions'
 import { Empty, Loaded, Risk, Segmented, StatusChip } from '../ui'
 
 export default function Projects({ fixed }: { fixed?: string }) {
@@ -23,18 +24,20 @@ export default function Projects({ fixed }: { fixed?: string }) {
         <label className="check" style={{ marginLeft: 'auto' }}><input type="checkbox" checked={q.get('closed') === '1'} onChange={(e) => set('closed', e.target.checked ? '1' : '')} />끝난 실행 포함</label>
         <input className="w" type="search" aria-label="이름으로 거르기" placeholder="이름으로 거르기" value={q.get('q') ?? ''} onChange={(e) => set('q', e.target.value)} />
       </div>
+      {show === 'demo' && <p className="sub">예시 프로젝트는 <Link to="/settings">설정의 둘러보기 예시</Link>에서 한꺼번에 지웁니다.</p>}
       <Loaded state={state}>{(all) => {
         const rows = all.filter((r) => (q.get('closed') === '1' || !CLOSED.includes(r.status)) && `${r.project_title} ${r.goal} ${r.label}`.toLowerCase().includes(word))
         if (!rows.length) return <Empty action={<Link className="btn primary" to={fixed ? '/lab/new' : '/projects/new'}>{fixed ? '모의 외주 시작' : '새 프로젝트'}</Link>}>{all.length ? '조건에 맞는 프로젝트가 없습니다. 끝난 실행을 포함하거나 검색어를 바꿔 보세요.' : '아직 프로젝트가 없습니다.'}</Empty>
         return view === 'board' ? <Board rows={rows} /> : (
-          <section className="panel"><table className="cards"><thead><tr><th>프로젝트</th><th>상태</th><th>마감</th><th className="n">직접 시간</th><th className="n">작업</th><th className="n">통과한 검증</th><th className="n">시간당</th></tr></thead><tbody>
+          <section className="panel"><table className="cards"><thead><tr><th>프로젝트</th><th>상태</th><th>마감</th><th className="n">직접 시간</th><th className="n">작업</th><th className="n">통과한 검증</th><th className="n">시간당</th><th>관리</th></tr></thead><tbody>
             {rows.map((p) => (
               <tr key={p.id}><td><Link to={`/projects/${p.project_id}?run=${p.id}`}>{p.project_title}</Link><br /><small>{p.label}{p.representative && ', 대표 실행'}{p.close_reason && `: ${p.close_reason}`}</small></td>
                 <td className="wide"><div className="row"><StatusChip status={p.status} paused={p.paused} /><Risk items={p.risks} />{p.blocked.length > 0 && <Risk items={[`막힘 ${p.blocked.length}`]} />}</div></td>
                 <td data-l="마감">{p.due_at ? day(p.due_at) : <span className="mute">없음</span>}</td>
                 <td className="n" data-l="직접 시간">{hrs(p.direct_hours)}{p.target_hours && <small> / {hrs(p.target_hours)}</small>}</td>
                 <td className="n" data-l="작업">{p.tasks_done} / {p.tasks_total}</td><td className="n" data-l="통과한 검증">{p.checks_passed} / {p.checks_total}</td>
-                <td className="n" data-l="시간당">{p.hourly_krw ? won(p.hourly_krw) : <span className="mute">미산정</span>}</td></tr>))}
+                <td className="n" data-l="시간당">{p.hourly_krw ? won(p.hourly_krw) : <span className="mute">미산정</span>}</td>
+                <td className="wide">{!p.is_demo && <ProjectActions id={p.project_id} title={p.project_title} goal={p.goal} />}</td></tr>))}
           </tbody></table></section>)
       }}</Loaded>
     </>

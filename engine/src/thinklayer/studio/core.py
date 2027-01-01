@@ -158,6 +158,11 @@ class NewProject(In):
     source: str = ""
 
 
+class ProjectPatch(In):
+    title: str | None = Field(None, min_length=1, max_length=20_000)
+    goal: str | None = None
+
+
 class RunPatch(In):
     label: str | None = Field(None, min_length=1, max_length=200)
     contract_krw: int | None = Won
@@ -311,6 +316,55 @@ class Studio:
                     [run["id"], run["task_key"], run["id"]]).fetchone())
             self.audit(cur, run["id"], "run", run["id"], "create", p.title)
             return {"project_id": project["id"], "run_id": run["id"]}
+
+    def _project(self, cur, project_id: int) -> dict:
+        row = cur.execute("SELECT p.* FROM studio.projects p JOIN public.workspaces w ON w.id = p.workspace_id "
+                          "WHERE p.id = %s AND w.key = %s FOR UPDATE OF p", [project_id, self.workspace]).fetchone()
+        if not row:
+            raise StoreError("NOT_FOUND", "프로젝트가 없습니다.")
+        if row["is_demo"]:
+            raise StoreError("FORBIDDEN", "예시는 설정의 '둘러보기 예시'에서 지웁니다.")
+        return row
+
+    def patch_project(self, project_id: int, p: ProjectPatch) -> dict:
+        v = redact(p.model_dump(exclude_unset=True))
+        if v.get("title", "") is None:
+            raise StoreError("INVALID", "프로젝트 이름을 입력하세요.")
+        if "goal" in v:
+            v["goal"] = v["goal"] or ""
+        with self.tx() as cur:
+            old = self._project(cur, project_id)
+            v = {k: x for k, x in v.items() if x != old[k]}
+            if v:
+                self._update(cur, "projects", project_id, v)
+                self.audit(cur, None, "project", project_id, "update", v.get("title", old["title"]), before={k: old[k] for k in v}, after=v)
+            return {"ok": True}
+
+    def _contents(self, cur, project_id: int) -> dict:
+        return cur.execute(
+            "WITH r AS (SELECT id FROM studio.runs WHERE project_id = %s) SELECT (SELECT count(*) FROM r) AS runs, "
+            "(SELECT count(*) FROM studio.tasks WHERE run_id IN (SELECT id FROM r)) AS tasks, "
+            "(SELECT count(*) FROM studio.time_entries WHERE run_id IN (SELECT id FROM r)) AS times, "
+            "(SELECT count(*) FROM studio.costs WHERE run_id IN (SELECT id FROM r)) AS costs, "
+            "(SELECT count(*) FROM studio.artifacts WHERE run_id IN (SELECT id FROM r)) AS artifacts", [project_id]).fetchone()
+
+    def project_contents(self, project_id: int) -> dict:
+        """지우기 전에 함께 사라질 기록을 보여준다."""
+        with self.tx() as cur:
+            self._project(cur, project_id)
+            return self._contents(cur, project_id)
+
+    def delete_project(self, project_id: int) -> dict:
+        """실행, 시간, 비용까지 모두 지운다. 지웠다는 사실과 건수만 남긴다. ThinkLayer 엔진의 기록은 건드리지 않는다."""
+        with self.tx() as cur:
+            old = self._project(cur, project_id)
+            if cur.execute("SELECT 1 FROM studio.time_entries t JOIN studio.runs r ON r.id = t.run_id "
+                           "WHERE r.project_id = %s AND t.ended_at IS NULL", [project_id]).fetchone():
+                raise StoreError("CONFLICT", "이 프로젝트의 타이머가 돌고 있습니다. 먼저 종료하세요.")
+            gone = self._contents(cur, project_id)
+            cur.execute("DELETE FROM studio.projects WHERE id = %s", [project_id])
+            self.audit(cur, None, "project", project_id, "delete", old["title"], before=gone)
+            return gone
 
     @staticmethod
     def _scenario(key: str | None, persona: str, seed: int, given: dict) -> dict:
