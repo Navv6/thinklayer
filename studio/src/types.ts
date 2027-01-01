@@ -28,7 +28,7 @@ export interface Change {
   id: number; run_id: number; title: string; body: string; delta_krw: number; delta_hours: number; delta_days: number; revision: number; reason: string
   status: 'pending' | 'held' | 'quoted' | 'agreed' | 'rejected' | 'expired'; expires_vday: number | null; expires_at: string | null; created_at: string
 }
-export interface Task { id: number; run_id: number; title: string; est_hours: number | null; due_date: string | null; assignee: string; status: 'todo' | 'doing' | 'blocked' | 'done'; blocked_reason: string; depends_on: number | null; requirement_id: number | null }
+export interface Task { priority: 'high' | 'normal' | 'low'; id: number; run_id: number; title: string; est_hours: number | null; due_date: string | null; assignee: string; status: 'todo' | 'doing' | 'blocked' | 'done'; blocked_reason: string; depends_on: number | null; requirement_id: number | null }
 export interface AgentSession { id: number; run_id: number; project_id: number; project_title: string; agent: string; started_at: string; ended_at: string; wait_minutes: number; result: string; checkpoint: string; note: string; reference: string; source: string }
 export interface Collected {
   agent: string; session_id: string; run_id: number; model: string; started_at: string; ended_at: string; hours: number; turns: number; result: string

@@ -59,7 +59,39 @@ Studio는 PostgreSQL 16에서 서버 시험으로, Linux Chromium에서 화면 �
 
 2027-01-01 Windows, PostgreSQL 16에서 `uv run pytest -q` 115건, Studio lint·build와 Chromium 시험 17건이 통과했다. 같은 프로젝트의 두 실행 합산, 다른 프로젝트 분리, 월 선택 독립성, AI와 사람의 판정 차이, 미평가 구분, 모바일 화면에서 실행별 근거로 이동을 확인했다. 0.4.0 설치본의 코드와 화면을 빌드 결과와 대조하고 시험 DB에서 분석 API의 누적 결과를 확인했다.
 
+### 독립 Project MCP
+
+2027-01-01 Windows와 격리된 PostgreSQL 16에서 `uv run pytest -q` 118건, Studio lint·build, Git Bash로 시험 서버를 시작한 Chromium 시험 17건이 통과했다. 같은 키를 가진 다른 작업 공간, 계획 공유 해제, 관리자 계정 거부, 선행 작업, GitHub 부분 장애, 서로 다른 stdio 클라이언트를 시험했다. 360px와 1440px에서 계획 공유, 우선순위, 보고 날짜와 화면 폭을 확인했다.
+
+별도 시험 DB에서 설치한 `project-mcp`를 두 개의 독립 stdio 클라이언트로 호출하고 Studio API와 비교했다. 실제 공개 GitHub를 조회했을 때 세 결과의 지문이 일치했다. 실제 Claude Code와 Codex의 대화 시험은 아니다.
+
+같은 날 Claude가 이어받아 엔진 118건, 화면 17건, lint·build를 다시 실행해 통과했다. 시험 DB에 연결한 설치본 `project-mcp`를 실제 Claude Code 세션 두 개가 각각 호출했고, 두 지문이 Studio API와 일치했다. Codex는 사용 한도로 호출하지 못했다.
+
+### Knowledge · Evaluation · Data · Business MCP
+
+2027-01-01 Windows와 임시 PostgreSQL 16에서 엔진 시험 124건, 화면 시험 18건, lint·build가 통과했다. 작업 공간 격리, 에이전트의 등록·공유 변경 거부, 등록 폴더 밖 문서, 데이터 변경 질의와 오래 걸리는 질의, 금액을 뺀 외주 공유, 복원 후 공유 해제를 시험했다. 360px와 1440px에서 MCP 화면의 폭을 확인했다.
+
+네 패키지를 각각 빈 환경에 설치하고 실제 Claude Code 세션 하나가 시험 DB에서 도구를 하나씩 호출해 응답을 받았다. 공개 API는 GitHub 응답으로 조회와 이동 거부를 확인했다.
+
+### Studio 상태 화면
+
+2027-01-01 엔진 시험 129건, 화면 시험 19건, lint·build가 통과했다. 수집 중단과 실패, 못 읽은 파일, 사라진 자료, DB 연결 실패와 버전 차이, 응답하지 않는 서버, 점검 뒤 임시 계정 삭제를 시험했다. 이후 설치 안 된 서버를 문제에서 빼는 수정을 하고 수집·상태 시험 12건과 관련 화면 시험 3건을 다시 통과했다.
+
+사용자 노트북에서 DB를 백업하고 0010을 적용한 뒤 0.6.0과 MCP 다섯 개를 설치했다. 설치본 여섯 개를 시험 DB에서 점검해 모두 응답했다.
+
+### MCP 30개 도구 전수 호출
+
+2027-01-01 Windows, 격리된 PostgreSQL 16에서 엔진 130건, Chromium 19건, lint·build가 통과했다. `engine/tests/test_all_tools.py`는 서버별로 제공하는 도구 목록과 성공한 호출 집합을 비교한다. ThinkLayer 9개, Project 6개, Knowledge·Evaluation·Data 각 4개, Business 3개다. 쓰기는 가상 자료에만 수행한다.
+
+시험 DB 주소를 설정하고 `engine`에서 `uv run pytest tests/test_all_tools.py -q`로 소스를 시험한다. 설치본은 여섯 명령을 PATH에 지정하고 PowerShell에서 `$env:TL_TEST_INSTALLED='1'` 설정 후 `.venv\Scripts\python.exe -m pytest tests/test_all_tools.py -q`로 시험했다. 이때 공개 GitHub API도 호출한다. 각 도구의 정상 경로를 최소 한 번 확인하며 모든 인자 조합을 다루지는 않는다.
+
+화면 시험 DB를 pg_dump로 백업하고 새 DB에 pg_restore로 복원했다. 원본, 복원 직후, 시험 컨테이너 재시작 뒤 마이그레이션 10건, 프로젝트 9건, 실행 10건, 감사 이력 78건, 이벤트 2건이 일치했다. 호스트 재부팅은 확인하지 않았다.
+
 ## 확인하지 못한 것
+
+- Orca에 등록한 네 MCP와 Codex의 호출
+- 실제 문서 폴더와 DeepVi·FabIQ 데이터에서의 검색 품질과 속도
+
 
 - 장시간 무인 실행에서 AI 판정과 사람 판정의 일치율, 별도 기록 없이 발생한 사용자 개입의 규모
 

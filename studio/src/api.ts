@@ -48,7 +48,7 @@ export function useApi<T>(path: string | null) {
   }, [load])
   useEffect(() => {
     // 다른 기기에서 저장한 작업을 조회한다. 입력 문서와 설정은 자동으로 교체하지 않는다.
-    if (!path || !/^\/(home|projects(\/\d+)?|runs\/\d+\/tasks\/\d+\/trace)(\?|$)/.test(path)) return
+    if (!path || !/^\/(home|status|projects(\/\d+)?|runs\/\d+\/tasks\/\d+\/trace)(\?|$)/.test(path)) return
     const sync = () => {
       if (document.hidden || pending.current || document.querySelector('dialog[open]')) return
       if (/^\/projects\/\d+/.test(path)) {

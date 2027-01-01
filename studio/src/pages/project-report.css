@@ -1,0 +1,6 @@
+.project-report { overflow-wrap: anywhere; }
+.project-report .row, .project-report .panel > header { flex-wrap: wrap; gap: .6rem; }
+.project-report details { padding-block: .65rem; border-top: 1px solid var(--line); }
+.project-report summary { cursor: pointer; font-weight: 600; }
+.project-report small { display: block; margin-top: .35rem; }
+.project-report a { text-decoration: underline; text-underline-offset: .18em; }

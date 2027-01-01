@@ -2,6 +2,7 @@
 
 import json
 import os
+from importlib.metadata import version
 from dataclasses import replace
 from typing import Any, Literal
 
@@ -34,7 +35,7 @@ def _actor(ctx: Context) -> str:
 
 def build_server(base: Store) -> MCPServer:
     """base.actor가 비어 있으면 접속한 도구의 이름을 쓴다."""
-    server = MCPServer("thinklayer", instructions=INSTRUCTIONS)
+    server = MCPServer("thinklayer", instructions=INSTRUCTIONS, version=version("thinklayer"))
 
     def call(ctx: Context, method: str, *args) -> str:
         store = base if base.actor else replace(base, actor=_actor(ctx))

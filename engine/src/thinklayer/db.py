@@ -38,6 +38,16 @@ def migrate(url: str) -> list[str]:
     return applied
 
 
+def state(url: str) -> dict:
+    """이 코드의 마이그레이션과 DB에 적용된 것을 비교한다. 바꾸지 않는다."""
+    with psycopg.connect(url) as conn:
+        done = dict(conn.execute("SELECT name, sha256 FROM schema_migrations").fetchall())
+    have = {f.name: hashlib.sha256(f.read_text(encoding="utf-8").encode()).hexdigest()
+            for f in files("thinklayer").joinpath("migrations").iterdir() if f.name.endswith(".sql")}
+    return {"applied": len(done), "missing": sorted(have.keys() - done.keys()), "newer": sorted(done.keys() - have.keys()),
+            "changed": sorted(n for n in have.keys() & done.keys() if have[n] != done[n])}
+
+
 def create_agent_login(url: str, name: str) -> str:
     """에이전트 전용 로그인을 만들고 접속 정보를 돌려준다. 이미 있으면 비밀번호를 교체한다."""
     password = secrets.token_urlsafe(24)

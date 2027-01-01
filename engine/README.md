@@ -61,6 +61,16 @@ thinklayer -w 고객키 project add site --name "소개 사이트" --kind client
 
 키에는 영문 소문자, 숫자, 하이픈만 쓴다.
 
+## Project MCP
+
+프로젝트 현황은 별도 [Project MCP](../project-mcp/README.md)가 읽는다. 저장소 루트에서 `uv tool install ./project-mcp`로 설치한다. Studio와 ThinkLayer가 같은 조회 코드를 사용하므로 엔진을 설치할 때도 저장소의 `project-mcp/` 폴더가 필요하다. 에이전트에 연결하는 방법은 [Orca 연결](../docs/thinklayer/03-ORCA.md)에 있다.
+
+## 나머지 MCP
+
+[Knowledge](../knowledge-mcp/README.md), [Evaluation](../evaluation-mcp/README.md), [Data](../data-mcp/README.md), [Business](../business-mcp/README.md)도 각각 따로 설치하는 읽기 전용 서버다. 등록과 공유는 Studio의 MCP 화면에서 사람이 한다. 엔진 0.6.0은 0010 마이그레이션이 필요하므로 새 버전을 설치하면 바로 `thinklayer db migrate`를 실행한다.
+
+Studio의 **상태** 화면에서 DB, MCP 서버, 로그 수집, 등록한 자료를 확인한다.
+
 ## 사람이 쓰는 명령
 
 ```sh

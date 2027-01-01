@@ -22,7 +22,7 @@ from starlette.responses import FileResponse, JSONResponse, PlainTextResponse, R
 from starlette.routing import Route
 
 from ..store import StoreError
-from . import ai_review, backup, core, demo, plan, proposals, trace
+from . import ai_review, backup, core, demo, mcp_hub, plan, project_link, proposals, status, trace
 from .collect import Collector
 from .core import KINDS, Studio, jsonable
 from .report import Report
@@ -189,7 +189,7 @@ def _explain(e: ValidationError) -> str:
 
 
 def create_app(studio: Studio, key: str, remote_host: str | None = None) -> Starlette:
-    report, routes, phones = Report(studio), [], Phones(studio)
+    report, routes, phones, collector = Report(studio), [], Phones(studio), Collector(studio)
 
     def api(path: str, method: str = "GET"):
         """함수는 (요청, 본문)을 받는 동기 함수다. DB 작업이라 스레드에서 돌린다."""
@@ -244,6 +244,33 @@ def create_app(studio: Studio, key: str, remote_host: str | None = None) -> Star
     api("/api/projects/{id:int}", "PATCH")(lambda r, b: studio.patch_project(pid(r), core.ProjectPatch(**b)))
     api("/api/projects/{id:int}", "DELETE")(lambda r, b: studio.delete_project(pid(r)))
     api("/api/projects/{id:int}/contents")(lambda r, b: studio.project_contents(pid(r)))
+    @api("/api/projects/{id:int}/project-mcp")
+    def project_report(r, b):
+        return project_link.report(studio, pid(r), int(r.query_params["run"]), r.query_params.get("date"))
+
+    @api("/api/projects/{id:int}/project-mcp", "PATCH")
+    def project_config(r, b):
+        if not is_local(r):
+            raise StoreError("FORBIDDEN", "PC에서만 공유 설정을 변경할 수 있습니다.")
+        return project_link.configure(studio, pid(r), project_link.Settings(**b))
+
+    # 나머지 MCP의 자료와 공유. 바꾸는 것은 PC에서만 한다
+    def on_pc(fn):
+        def run(r, b):
+            if not is_local(r):
+                raise StoreError("FORBIDDEN", "PC에서만 MCP 설정을 변경할 수 있습니다.")
+            return fn(r, b)
+        return run
+    api("/api/status")(lambda r, b: status.overview(studio, collector))
+    api("/api/status/probe", "POST")(on_pc(lambda r, b: status.probe(studio)))
+    api("/api/mcp")(lambda r, b: mcp_hub.overview(studio))
+    api("/api/mcp/sources", "POST")(on_pc(lambda r, b: mcp_hub.add_source(studio, mcp_hub.Source(**b))))
+    api("/api/mcp/sources/{id:int}", "DELETE")(on_pc(lambda r, b: mcp_hub.remove_source(studio, pid(r))))
+    api("/api/mcp/projects/{id:int}", "PATCH")(on_pc(lambda r, b: mcp_hub.share(studio, pid(r), mcp_hub.Share(**b))))
+    api("/api/mcp/projects/{id:int}/quality")(lambda r, b: mcp_hub.quality(studio, pid(r)))
+    api("/api/mcp/knowledge")(lambda r, b: mcp_hub.knowledge(studio, r.query_params.get("q", "")))
+    api("/api/mcp/data/{key}")(lambda r, b: mcp_hub.data(studio, r.path_params["key"], r.query_params.get("table")))
+
     tracking = "/api/runs/{id:int}/tasks/{tid:int}/trace"
     api("/api/runs/{id:int}/plan", "POST")(lambda r, b: plan.save(studio, pid(r), plan.Forecast(**b)))
     @api("/api/runs/{id:int}/plan/ai", "POST")
@@ -340,7 +367,7 @@ def create_app(studio: Studio, key: str, remote_host: str | None = None) -> Star
 
     @asynccontextmanager
     async def lifespan(_):
-        stop = Collector(studio).start()
+        stop = collector.start()
         yield
         stop()
     app = Starlette(routes=routes, lifespan=lifespan)

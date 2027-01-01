@@ -7,6 +7,8 @@ import { AGENT_RESULT, day, hrs, minutes, signedHrs, won, ymd } from '../format'
 import { StartTimer, useSession } from '../shell'
 import type { AgentSession, Day, InboxItem, Point, ProjectRow, Task, Virtual } from '../types'
 import { Act, Bar, Empty, FormButton, Loaded, Panel, Risk, Segmented, StatusChip } from '../ui'
+import { StatusNotice } from './Status'
+
 
 type Night = Pick<AgentSession, 'run_id' | 'project_id' | 'project_title' | 'result'>
 interface HomeData {
@@ -129,6 +131,7 @@ function Body({ d, show, period }: { d: HomeData; show: string; period: string }
   )
   return (
     <div className="dashboard">
+      <StatusNotice />
       {d.unlinked.map((e) => <div key={e.key} className="notice"><span>ThinkLayer의 <b>{e.name}</b> 실행을 모으고 있습니다. 프로젝트를 연결하면 그 화면에서 볼 수 있습니다.</span>
         <FormButton className="btn small" label="연결" title={`${e.name} 실행 연결`} fields={() => [{ name: 'id', label: 'Studio 프로젝트', type: 'select', full: true, options: [['', `새 프로젝트 '${e.name}' 만들기`], ...new Map(d.projects.filter((p) => p.kind === 'internal').map((p) => [String(p.project_id), p.project_title]))] }]}
           onSubmit={async (v) => { const id = v.id ?? (await send<{ project_id: number }>('POST', '/projects', { title: e.name })).project_id; await send('PATCH', `/projects/${id}`, { engine_key: e.key }) }} /></div>)}

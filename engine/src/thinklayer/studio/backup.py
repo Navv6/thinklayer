@@ -35,7 +35,9 @@ def export(s: Studio) -> dict:
         data = {t: cur.execute(f"SELECT * FROM studio.{t} ORDER BY id").fetchall() for t in TABLES}
         for row in (row for rows in data.values() for row in rows):
             row.pop("workspace_id", None)
-        return jsonable({"format": "navv6-studio", "version": FORMAT, "exported_at": datetime.now(UTC), "settings": s.settings(cur), "tables": data})
+        doc = jsonable({"format": "navv6-studio", "version": FORMAT, "exported_at": datetime.now(UTC), "settings": s.settings(cur), "tables": data})
+        s.audit(cur, None, "settings", None, "backup", "Studio 백업")
+        return doc
 
 
 def _check(cur, doc: dict) -> dict:
@@ -73,6 +75,8 @@ def restore(s: Studio, doc: dict) -> dict:
         for t in TABLES:
             for row in doc["tables"][t]:
                 row = dict(row)
+                if t == "projects":
+                    row |= {"share_plan": False, "share_evaluation": False, "share_business": "off"}
                 if t in ("projects", "fixed_costs") or t == "costs" and row.get("run_id") is None:
                     row["workspace_id"] = ws
                 for ref in ("baseline_run_id", "depends_on"):  # 뒤에 오는 행을 가리킬 수 있어 마지막에 잇는다

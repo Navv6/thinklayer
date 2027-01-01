@@ -48,6 +48,7 @@ class Log:
     calls: dict[str, bool] = field(default_factory=dict)
     last_message: str = ""
     saved: dict[datetime, tuple] = field(default_factory=dict)
+    uses: dict[str, datetime] = field(default_factory=dict)  # MCP 서버별 마지막 호출. 내용은 남기지 않는다
 
     def touch(self, at: datetime, start: bool) -> None:
         """활동 시각을 반영한다. start가 참일 때만 새 구간을 연다."""
@@ -59,6 +60,11 @@ class Log:
             t.ended_at = max(t.ended_at, at)
         elif start:
             self.turns.append(Turn(at, at))
+
+    def used(self, server: Any, at: datetime) -> None:
+        """등록한 이름이 project든 project-mcp든 같은 서버로 본다."""
+        name = str(server or "").lower().removesuffix("-mcp").removesuffix("_mcp")
+        self.uses[name] = max(self.uses.get(name, at), at)
 
     def finish(self, at: datetime, result: str) -> None:
         self.touch(at, False)
@@ -119,6 +125,8 @@ def codex(s: Log, row: dict) -> None:
     else:
         s.touch(at, kind == "task_started")
         item = p.get("item")
+        if kind == "item_completed" and isinstance(item, dict) and item.get("type") == "McpToolCall":
+            s.used(item.get("server"), at)
         if kind == "item_completed" and isinstance(item, dict) and item.get("type") == "McpToolCall" \
                 and item.get("server") == "thinklayer" and item.get("tool") == "start_run":
             s.started(item.get("result"))
@@ -126,6 +134,9 @@ def codex(s: Log, row: dict) -> None:
 
 def claude(s: Log, row: dict) -> None:
     at, msg = when(row.get("timestamp")), row.get("message")
+    for c in msg.get("content") if at and row.get("type") == "assistant" and isinstance(msg, dict) and isinstance(msg.get("content"), list) else ():
+        if isinstance(c, dict) and c.get("type") == "tool_use" and str(c.get("name")).startswith("mcp__"):
+            s.used(c["name"].split("__")[1], at)
     if row.get("type") not in ("user", "assistant") or row.get("isSidechain") or not at or not isinstance(msg, dict):
         return
     s.session_id, s.cwd = str(row.get("sessionId") or s.session_id), s.cwd or str(row.get("cwd") or "")
@@ -201,15 +212,35 @@ def image(path: str) -> tuple[str, bytes] | None:
 class Collector:
     def __init__(self, studio: Studio):
         self.s, self.logs = studio, {}
+        self.seen: dict[str, Any] = {}    # 마지막으로 성공한 수집의 요약
+        self.error: dict[str, Any] | None = None
+        self.thread: threading.Thread | None = None
 
     def scan(self) -> None:
-        self._read()
+        unread = self._read()
         with self.s.tx() as cur:
             ws = cur.execute("SELECT id FROM public.workspaces WHERE key = %s", [self.s.workspace]).fetchone()["id"]
             self._turns(cur, ws)
             self._screens(cur, ws)
+        self.seen = {"at": datetime.now(UTC), **self._summary(unread)}
 
-    def _read(self) -> None:
+    def _summary(self, unread: dict[str, int]) -> dict:
+        agents, uses = [], {}
+        for agent, (root, _) in roots().items():
+            logs = [x for x in self.logs.values() if x.agent == agent]
+            talks = [x for x in logs if x.session_id and x.turns and not x.skip]
+            agents.append({"agent": agent, "found": root.is_dir(), "files": len(logs), "unread": unread.get(agent, 0),
+                           "collected": sum(bool(x.saved) for x in talks), "unlinked": sum(not x.saved for x in talks),
+                           "last_at": max((x.turns[-1].ended_at for x in talks), default=None)})
+            for x in logs:
+                for name, at in x.uses.items():
+                    seen = uses.setdefault(name, {})
+                    seen[agent] = max(seen.get(agent, at), at)
+        return {"agents": agents, "uses": uses}
+
+    def _read(self) -> dict[str, int]:
+        """읽지 못한 파일 수를 에이전트별로 돌려준다."""
+        unread: dict[str, int] = {}
         since = (datetime.now(UTC) - timedelta(days=FIRST_DAYS)).timestamp()
         for agent, (root, apply) in roots().items():
             for path in root.rglob("*.jsonl") if root.is_dir() else ():
@@ -219,8 +250,9 @@ class Collector:
                             continue
                         self.logs[path] = Log(agent, path)
                     read(self.logs[path], apply)
-                except OSError:
-                    continue  # 잠기거나 옮겨진 파일은 다음에 다시 읽는다
+                except OSError:  # 잠기거나 옮겨진 파일은 다음에 다시 읽는다
+                    unread[agent] = unread.get(agent, 0) + 1
+        return unread
 
     def _turns(self, cur, ws: int) -> None:
         logs = [s for s in self.logs.values() if s.session_id and s.turns and not s.skip]
@@ -269,7 +301,8 @@ class Collector:
     def start(self) -> Callable[[], None]:
         """뒤에서 되풀이해 모은다. 돌려준 함수를 부르면 멈춘다."""
         stop = threading.Event()
-        threading.Thread(target=self._loop, args=[stop], name="collector", daemon=True).start()
+        self.thread = threading.Thread(target=self._loop, args=[stop], name="collector", daemon=True)
+        self.thread.start()
         return stop.set
 
     def _loop(self, stop: threading.Event) -> None:
@@ -283,6 +316,7 @@ class Collector:
                     review.start()
                 failed = ""
             except Exception as e:  # 수집이 멈춰도 화면은 계속 써야 한다
+                self.error = {"type": type(e).__name__, "at": datetime.now(UTC)}
                 if failed != type(e).__name__:
                     failed = type(e).__name__
                     print(f"에이전트 실행 수집 실패: {failed}. 다시 시도합니다.", flush=True)

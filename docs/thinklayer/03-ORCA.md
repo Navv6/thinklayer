@@ -13,6 +13,14 @@
 5. **Advanced → Share one process across agents**는 끈다. 켜면 두 에이전트의 이름이 구분되지 않을 수 있다.
 6. 새 채팅에서 `/mcp`로 연결을 확인한다. 실행 중이던 터미널 에이전트는 다시 시작해야 한다.
 
+### 프로젝트 현황 조회
+
+[Project MCP](../../project-mcp/README.md)를 설치한 뒤 별도 Custom server에 명령 `project-mcp`를 등록한다. 기존 `thinklayer mcp`는 그대로 둔다. 같은 작업 공간의 두 서버에서 `THINKLAYER_AGENT_URL`과 `THINKLAYER_WORKSPACE`를 일치시킨다. 관리자 접속 정보는 쓰지 않는다. 새 채팅에서 두 에이전트가 같은 프로젝트 키, 실행 번호, 날짜로 `get_project`를 호출하고 반환한 `fingerprint`를 비교한다. 다르면 `compare_reports`로 어느 영역이 바뀌었는지 확인한다. 각각 결과를 새로 읽은 경우만 실제 에이전트 대조로 기록한다.
+
+### 나머지 MCP
+
+[Knowledge](../../knowledge-mcp/README.md), [Evaluation](../../evaluation-mcp/README.md), [Data](../../data-mcp/README.md), [Business](../../business-mcp/README.md)도 같은 방법으로 각각 Custom server에 등록한다. 명령은 `knowledge-mcp`, `evaluation-mcp`, `data-mcp`, `business-mcp`이고 환경 변수 두 개는 `thinklayer`와 같다. 필요한 것만 켠다.
+
 ## 2. Claude Code → Codex 시험
 
 저장소 파일은 바꾸지 않는다. Orca에서 이 저장소의 Claude Code 채팅을 새로 열고 보낸다.

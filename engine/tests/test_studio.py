@@ -572,7 +572,10 @@ def test_backup_roundtrip_with_preview(api):
     start(api, ref)
     api.patch(f"/runs/{ref['run_id']}", {"budget_krw": 100_000})
     spend(api, ref["run_id"], 2, 1)
+    api.patch(f"/mcp/projects/{ref['project_id']}", {"business": "money"})
+    assert api.get("/status")["database"]["backup_at"] is None
     doc, before = api.get("/backup"), detail(api, ref)
+    assert api.get("/status")["database"]["backup_at"]
     assert not any(k.startswith("sim_") for k in doc["tables"])
     internal(api, "복원하면 사라질 것")
     assert next(t for t in api.post("/restore/preview", doc)["tables"] if t["name"] == "projects") == {"name": "projects", "current": 2, "incoming": 1}
@@ -580,7 +583,9 @@ def test_backup_roundtrip_with_preview(api):
     api.post("/restore", broken, 422)
     assert len(api.get("/projects")) == 2  # 실패하면 그대로
     api.post("/restore/preview", {**doc, "version": 99}, 422)
+    assert doc["tables"]["projects"][0]["share_business"] == "money"
     api.post("/restore", doc)
+    assert api.get("/mcp")["projects"][0]["share_business"] == "off"  # 복원한 파일만으로 공유를 시작하지 않는다
     after = detail(api, ref)
     for k in ("run", "messages", "requirements", "times", "baselines"):
         assert after[k] == before[k]

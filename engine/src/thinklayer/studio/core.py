@@ -50,6 +50,7 @@ class Requirement(In):
 
 class Task(In):
     title: str = Text
+    priority: Literal["high", "normal", "low"] = "normal"
     est_hours: float | None = Hours
     due_date: date | None = None
     assignee: str = "나"
@@ -363,6 +364,8 @@ class Studio:
                     "SELECT 1 FROM public.projects WHERE workspace_id = %s AND key = %s", [old["workspace_id"], v["engine_key"]]).fetchone()):
                 raise StoreError("NOT_FOUND", "일반 프로젝트를 이 작업 공간의 ThinkLayer 프로젝트에만 연결할 수 있습니다.")
             v = {k: x for k, x in v.items() if x != old[k]}
+            if "engine_key" in v:
+                v |= {"share_plan": False, "share_evaluation": False}
             if v:
                 self._update(cur, "projects", project_id, v)
                 self.audit(cur, None, "project", project_id, "update", v.get("title", old["title"]), before={k: old[k] for k in v}, after=v)

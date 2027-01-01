@@ -11,6 +11,9 @@ from psycopg.rows import dict_row
 from psycopg.types.json import Jsonb
 
 from .redact import redact
+from evaluation_mcp.service import coverage
+from project_mcp.service import progress, SEOUL
+from datetime import datetime
 
 # 한 에이전트가 같은 실패를 이만큼 겪으면 방법을 바꾸고, 그래도 안 되면 넘긴다
 CHANGE_METHOD, HAND_OFF = 2, 3
@@ -435,7 +438,18 @@ class Store:
                 "SELECT id, run_id, kind, title, outcome, actor, created_at FROM events WHERE project_id = %(p)s "
                 "AND (%(t)s::text IS NULL OR run_id IN (SELECT id FROM runs WHERE project_id = %(p)s AND task_ref = %(t)s)) "
                 "ORDER BY id DESC LIMIT %(n)s", {"p": p["id"], "t": task_ref, "n": limit}).fetchall()
+            roadmap = cur.execute("SELECT public.project_roadmap(%s) AS doc", [project]).fetchone()["doc"]
+            if roadmap:
+                status = progress(roadmap, datetime.now(SEOUL).date())
+                roadmap = {k: status[k] for k in ("project_id", "run_id", "status", "paused", "total", "done", "blocked")}
+                roadmap["next"] = [t for t in status["tasks"] if t["id"] in status["next"]]
+            quality = coverage(cur.execute("SELECT public.project_evaluation(%s) AS doc", [project]).fetchone()["doc"])
+            if quality:
+                quality = {k: quality[k] for k in ("run_id", "verdict", "summary", "gaps")}
+            sources = cur.execute("SELECT area, key, name FROM public.sources WHERE workspace_id = %s ORDER BY area, key",
+                                  [p["workspace_id"]]).fetchall()
             return {"project": {k: p[k] for k in ("key", "name", "kind", "repo_url")}, "task_ref": task_ref,
+                    "roadmap": roadmap, "quality": quality, "sources": sources,
                     "confirmed": confirmed, "pending": pending, "rejected": rejected, "unresolved_failures": unresolved,
                     "unresolved_total": unresolved_total, "resolved_failures": resolved, "runs": runs, "to_review": to_review,
                     "recent_events": recent}

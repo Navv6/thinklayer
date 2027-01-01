@@ -68,6 +68,7 @@ Guides are in Korean: [install and usage](engine/README.md), [Orca setup and han
 
 ```
 engine/                  record engine (PostgreSQL, CLI, MCP)
+*-mcp/                   standalone MCP servers (project, knowledge, evaluation, data, business)
 skills/thinklayer/       the core skill (interview → MAP → GAP → PATH)
 packs/vibe-coding/       slots, question hints, gap rules, exports
 schemas/                 Project State JSON Schema
