@@ -35,8 +35,8 @@ Studio는 PostgreSQL 16에서 서버 시험으로, Linux Chromium에서 화면 �
 
 - Studio: 실제 휴대폰, Safari·Firefox, 화면 낭독기, 기록이 많이 쌓였을 때의 속도
 - EXT-001: 엑셀 파일, PDF, 인쇄 결과. 실제 과제를 수행하지 않고 정답 CSV로 채점 흐름만 확인
-- 실제 Orca, Claude Code, Codex와의 연결과 인계. [시험 절차](03-ORCA.md)로 확인한다.
-- Windows와 macOS에서의 설치
+- Claude Code와 Codex 사이의 실제 인계. Orca 등록은 사용자가 마쳤다고 알렸고, 인계는 [시험 절차](03-ORCA.md)로 확인한다.
+- macOS에서의 설치. Windows는 사용자의 노트북에서 프로그램 설치까지 출력을 확인했고, 재부팅 뒤 동작은 확인하지 않았다
 - 장기간 사용과 대량 기록에서의 검색 속도
 - 실제 컴퓨터 재부팅 후 복구
 

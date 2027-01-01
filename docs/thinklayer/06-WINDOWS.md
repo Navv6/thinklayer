@@ -1,6 +1,6 @@
 # Windows 노트북 설치
 
-2027-01-01 · 실제 Windows에서는 아직 실행하지 않았다. 결과를 확인하면 [검증 현황](04-REVIEW.md)에 적는다.
+2027-01-01 · 사용자의 Windows 노트북에서 설치하며 막힌 곳을 반영했다. 확인한 범위는 [검증 현황](04-REVIEW.md)에 있다.
 
 명령은 에이전트 채팅이 아닌 일반 PowerShell 창에서 실행한다. DB와 Orca는 이 노트북 한 대에만 둔다.
 
@@ -33,9 +33,10 @@ powercfg /setactive SCHEME_CURRENT
 
 ```powershell
 cd $HOME
-git clone -b claude/peaceful-cerf-6dpr74 https://github.com/navv6/thinklayer
+git clone https://github.com/navv6/thinklayer
 cd thinklayer\engine
 "THINKLAYER_DB_PASSWORD=$([guid]::NewGuid().ToString('N'))" | Set-Content .env -Encoding ascii
+Add-Content .env "THINKLAYER_DB_PORT=15432" -Encoding ascii
 docker compose up -d --wait
 ```
 
@@ -53,7 +54,7 @@ uv tool update-shell
 ```powershell
 cd $HOME\thinklayer\engine
 $pw = (Get-Content .env | Select-String '^THINKLAYER_DB_PASSWORD=').Line.Split('=', 2)[1]
-$env:THINKLAYER_DATABASE_URL = "postgresql://thinklayer:$pw@127.0.0.1:5432/thinklayer"
+$env:THINKLAYER_DATABASE_URL = "postgresql://thinklayer:$pw@127.0.0.1:15432/thinklayer"
 thinklayer db migrate
 thinklayer workspace add navv6 --name "NAVV6" --kind internal
 thinklayer project add thinklayer --name "ThinkLayer" --kind infra
@@ -67,11 +68,34 @@ thinklayer db agent-login
 ```powershell
 cd $HOME\thinklayer\engine
 $pw = (Get-Content .env | Select-String '^THINKLAYER_DB_PASSWORD=').Line.Split('=', 2)[1]
-$env:THINKLAYER_DATABASE_URL = "postgresql://thinklayer:$pw@127.0.0.1:5432/thinklayer"
+$env:THINKLAYER_DATABASE_URL = "postgresql://thinklayer:$pw@127.0.0.1:15432/thinklayer"
 thinklayer studio
 ```
 
 출력된 링크를 브라우저에서 연다. 끝낼 때는 `Ctrl+C`를 누른다.
+
+## 막혔을 때
+
+| 증상 | 할 일 |
+|---|---|
+| `docker`를 찾지 못함 | Docker Desktop 설치 후 재부팅하고, 앱이 켜진 상태에서 새 창으로 실행 |
+| `ports are not available` | 다른 프로그램이나 Windows가 쓰는 포트다. `.env`의 `THINKLAYER_DB_PORT`와 접속 주소의 포트를 같은 번호로 바꾼다. 기본 5432가 막힌 사례가 있어 여기서는 15432를 쓴다 |
+| `thinklayer`를 찾지 못함 | 새 창을 연다. 지금 창에서 쓰려면 `$env:PATH = "$HOME\.local\bin;$env:PATH"`. Orca도 완전히 종료한 뒤 다시 연다 |
+
+## 새 버전 받기
+
+```powershell
+cd $HOME\thinklayer
+git switch main
+git pull
+cd studio
+npm.cmd ci
+npm.cmd run build
+cd ..\engine
+uv tool install --force --reinstall .
+```
+
+`migrations/`에 새 파일이 있으면 3절의 앞 세 줄을 실행한 뒤 `thinklayer db migrate`를 실행한다.
 
 ## 주의
 
