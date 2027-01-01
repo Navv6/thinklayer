@@ -10,7 +10,7 @@ from .core import Studio, jsonable
 
 FORMAT = 1
 TABLES = ("projects", "runs", "messages", "requirements", "baselines", "changes", "tasks", "sessions", "interventions", "decisions",
-          "time_entries", "costs", "holds", "tests", "artifacts", "test_results", "evaluations", "reviews", "availability", "audit_log")
+          "time_entries", "fixed_costs", "costs", "holds", "tests", "artifacts", "test_results", "evaluations", "reviews", "availability", "audit_log")
 
 
 def _columns(cur) -> dict[str, dict[str, str]]:
@@ -36,6 +36,8 @@ def _check(cur, doc: dict) -> dict:
     if doc.get("version") != FORMAT:
         raise StoreError("INVALID", f"지원하지 않는 백업 버전입니다: {doc.get('version')}")
     tables, cols = doc.get("tables"), _columns(cur)
+    if isinstance(tables, dict):
+        tables.setdefault("fixed_costs", [])  # 월 고정비가 생기기 전의 백업
     if not isinstance(tables, dict) or set(tables) != set(TABLES) or not isinstance(doc.get("settings"), dict):
         raise StoreError("INVALID", "백업 파일에 빠지거나 모르는 표가 있습니다.")
     for t, rows in tables.items():

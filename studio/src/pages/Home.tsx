@@ -3,16 +3,17 @@ import { useState } from 'react'
 import { Link, useSearchParams } from 'react-router'
 import { send, useApi } from '../api'
 import { HoursChart, Spark } from '../charts'
-import { day, hrs, minutes, RESULT, signedHrs, won, ymd } from '../format'
+import { AGENT_RESULT, day, hrs, minutes, signedHrs, won, ymd } from '../format'
 import { StartTimer, useSession } from '../shell'
 import type { AgentSession, Day, InboxItem, Point, ProjectRow, Task, Virtual } from '../types'
-import { Act, Bar, Empty, Loaded, Panel, Risk, Segmented, StatusChip } from '../ui'
+import { Act, Bar, Empty, FormButton, Loaded, Panel, Risk, Segmented, StatusChip } from '../ui'
 
+type Night = Pick<AgentSession, 'run_id' | 'project_id' | 'project_title' | 'result'>
 interface HomeData {
   days: Point[]; direct_hours: number; agent_hours: number; saved_hours: number | null; saved_count: number; available_hours: number; available_set: boolean
   cost_actual: number; cost_estimate: number; cost_unknown: number; cost_count: number; month_cost: number; budget_krw: number | null; virtual: Virtual | null; projects: ProjectRow[]; inbox: InboxItem[]
   today: Day; tasks: (Task & { project_title: string; project_id: number })[]; blocked: (Task & { project_title: string; project_id: number })[]
-  failures: { id: number; title: string; actual: string; created_at: string; run_id: number; project_id: number; project_title: string }[]; nights: AgentSession[]
+  failures: { id: number; title: string; actual: string; created_at: string; run_id: number; project_id: number; project_title: string }[]; nights: Night[]; unlinked: { key: string; name: string }[]
 }
 const PERIOD: [string, string][] = [['week', '이번 주'], ['month', '이번 달'], ['30d', '최근 30일']]
 const to = (x: { project_id: number; run_id?: number; id?: number }, tab?: string) => `/projects/${x.project_id}?run=${x.run_id ?? x.id}${tab ? `&tab=${tab}` : ''}`
@@ -60,7 +61,7 @@ function attention(d: HomeData) {
   }
   d.failures.forEach((f) => add(f, 'tests', `검증 실패: ${f.title}`))
   d.blocked.forEach((t) => add(t, 'plan', `막힘: ${t.title}${t.blocked_reason ? ' — ' + t.blocked_reason : ''}`))
-  d.nights.filter(broke).forEach((n) => add(n, 'develop', `밤 작업 ${RESULT[n.result]}`))
+  d.nights.filter(broke).forEach((n) => add(n, 'develop', `밤 작업 ${AGENT_RESULT[n.result]}`))
   const rows: Row[] = []
   runs.forEach((r, id) => rows.push({ key: `r-${id}`, title: r.title, action: r.tab === 'tests' ? '테스트' : r.tab === 'plan' ? '계획' : '개발', sub: r.notes.join(', '), to: to({ project_id: r.project_id, run_id: id }, r.tab) }))
   const today = ymd()
@@ -70,7 +71,7 @@ function attention(d: HomeData) {
   })
   return { tasks, requests, problems: rows }
 }
-const broke = (n: AgentSession) => n.result === 'interrupted' || n.result === 'failed'
+const broke = (n: Night) => ['interrupted', 'failed', 'blocked', 'limit'].includes(n.result)
 const SHOWN = 3
 
 function WorkGroup({ title, icon: Icon, rows, empty }: { title: string; icon: LucideIcon; rows: Row[]; empty: string }) {
@@ -128,14 +129,17 @@ function Body({ d, show, period }: { d: HomeData; show: string; period: string }
   )
   return (
     <div className="dashboard">
+      {d.unlinked.map((e) => <div key={e.key} className="notice"><span>ThinkLayer의 <b>{e.name}</b> 실행을 모으고 있습니다. 프로젝트를 연결하면 그 화면에서 볼 수 있습니다.</span>
+        <FormButton className="btn small" label="연결" title={`${e.name} 실행 연결`} fields={() => [{ name: 'id', label: 'Studio 프로젝트', type: 'select', full: true, options: [['', `새 프로젝트 '${e.name}' 만들기`], ...new Map(d.projects.filter((p) => p.kind === 'internal').map((p) => [String(p.project_id), p.project_title]))] }]}
+          onSubmit={async (v) => { const id = v.id ?? (await send<{ project_id: number }>('POST', '/projects', { title: e.name })).project_id; await send('PATCH', `/projects/${id}`, { engine_key: e.key }) }} /></div>)}
       <div className="cols2"><Attention data={d} />{projects}</div>
       <section className="panel stats" aria-label="요약">
         <div><h2>직접 작업</h2><strong>{hrs(d.direct_hours)}</strong><Spark values={d.days.map((x) => x.direct)} color="var(--direct)" />
           {d.available_set ? <><Bar value={d.direct_hours} max={d.available_hours} label={`지금까지 가용 ${hrs(d.available_hours)} 중 ${hrs(d.direct_hours)}`} /><small>지금까지 가용 {hrs(d.available_hours)}</small></> : <Link to="/calendar">가용시간 등록</Link>}</div>
-        <div><h2>에이전트 실행</h2><strong>{hrs(d.agent_hours)}</strong><Spark values={d.days.map((x) => x.agent)} color="var(--agent)" /><small>{d.nights.length ? `지난밤 ${d.nights.length}건${stopped ? `, 그중 ${stopped}건 중단` : ' 정상 종료'}` : '동시에 돌면 각각 더함, 대기 제외'}</small></div>
+        <div><h2>에이전트 실행</h2><strong>{hrs(d.agent_hours)}</strong><Spark values={d.days.map((x) => x.agent)} color="var(--agent)" /><small>{d.nights.length ? `지난밤 ${d.nights.length}건${stopped ? `, 그중 ${stopped}건 확인 필요` : ', 중단 없음'}` : '동시에 돌면 각각 더함, 대기 제외'}</small></div>
         <div><h2>절감 시간</h2><strong className={d.saved_hours == null ? 'none' : ''}>{d.saved_hours == null ? '비교 대기' : signedHrs(d.saved_hours).replace('+', '')}</strong>
           <small>{d.saved_hours == null ? '검수를 통과한 같은 과제의 비교 기준이 필요함' : `비교 기준보다 줄어든 직접시간, ${d.saved_count}건`}</small></div>
-        <div><h2>비용</h2><strong className={d.cost_count ? '' : 'none'}>{d.cost_count ? won(d.cost_actual + d.cost_estimate) : '기록 없음'}</strong>
+        <div><h2><Link to="/costs">비용</Link></h2><strong className={d.cost_count ? '' : 'none'}>{d.cost_count ? won(d.cost_actual + d.cost_estimate) : '기록 없음'}</strong>
           {d.cost_count > 0 && <Spark values={d.days.map((x) => x.cost)} color="#929ba8" />}
           {d.cost_count > 0 && <small>실제 {won(d.cost_actual)}, 추정 {won(d.cost_estimate)}{d.cost_unknown > 0 && `, 금액 미확인 ${d.cost_unknown}건 제외`}</small>}
           {d.budget_krw != null && <><Bar value={d.month_cost} max={d.budget_krw} tone={d.month_cost > d.budget_krw ? 'over' : ''} label={`월 예산 ${won(d.budget_krw)} 중 ${won(d.month_cost)}`} />

@@ -4,9 +4,8 @@ import { HoursChart } from '../charts'
 import { CATEGORY, COST, hrs, STATUS, won, ymd } from '../format'
 import { useSession } from '../shell'
 import type { Brief, Virtual } from '../types'
-import { Bar, Empty, FormButton, Loaded, Panel, post, Segmented } from '../ui'
+import { Bar, Empty, Loaded, Panel, Segmented } from '../ui'
 import { RateFacts } from './Home'
-import { costFields } from './tabs'
 
 interface Data {
   weeks: { start: string; end: string; direct: number; agent: number; cost: number }[]; categories: Record<string, number>; costs: { category: string; actual: number; estimate: number; unknown: number }[]; virtual: Virtual | null
@@ -35,7 +34,7 @@ export default function Analytics() {
           <div className="stack c4">
             {d.virtual && <Panel title="가상 매출"><p><b style={{ fontSize: 22 }}>{won(d.virtual.amount_krw)}</b> <small>인수 {d.virtual.count}건, 실제 매출이 아님</small></p><RateFacts v={d.virtual} /></Panel>}
             <Panel title={`직접시간 ${hrs(total)}`}>{total ? <div className="stack" style={{ gap: 10 }}>{Object.entries(d.categories).sort((a, b) => b[1] - a[1]).map(([k, v]) => <div key={k} className="tight" style={{ gap: 4 }}><div className="row" style={{ justifyContent: 'space-between' }}><span>{CATEGORY[k]}</span><span className="num">{hrs(v)}</span></div><Bar value={v} max={max} label={`${CATEGORY[k]} ${hrs(v)}`} /></div>)}</div> : <Empty>기록이 없습니다.</Empty>}</Panel>
-            <Panel title="비용" aside={show === 'real' && <FormButton className="btn small" label="공통 비용 추가" title="공통 비용 추가" fields={() => costFields()} onSubmit={post('/costs')}><p className="sub">한 프로젝트에 속하지 않는 구독료나 서버 비용을 적습니다.</p></FormButton>}><div className="scroll"><table><thead><tr><th>종류</th><th className="n">실제</th><th className="n">추정</th><th className="n">미확인</th></tr></thead><tbody>{d.costs.map((c) => <tr key={c.category}><td>{COST[c.category]}</td><td className="n">{won(c.actual)}</td><td className="n">{won(c.estimate)}</td><td className="n">{c.unknown}건</td></tr>)}</tbody></table></div></Panel>
+            <Panel title="비용" aside={show === 'real' && <Link className="link" to={`/costs?month=${month}`}>명세서</Link>}><div className="scroll"><table><thead><tr><th>종류</th><th className="n">실제</th><th className="n">추정</th><th className="n">미확인</th></tr></thead><tbody>{d.costs.map((c) => <tr key={c.category}><td>{COST[c.category]}</td><td className="n">{won(c.actual)}</td><td className="n">{won(c.estimate)}</td><td className="n">{c.unknown}건</td></tr>)}</tbody></table></div></Panel>
           </div>
         </div>) }}</Loaded>
     </>

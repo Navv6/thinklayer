@@ -92,6 +92,59 @@ class Report:
     def _all(self, cur, table: str, order: str = "id") -> list[dict]:
         return cur.execute(f"SELECT * FROM studio.{table} ORDER BY {order}").fetchall()
 
+    def _turns(self, cur) -> list[dict]:
+        """자동으로 모은 에이전트 실행. 그때 진행하던 Studio 실행에 붙이고, 연결하지 않은 프로젝트는 run_id가 없다."""
+        return cur.execute(
+            "SELECT t.agent, t.session_id, t.model, t.started_at, t.ended_at, t.result, t.run_ids, 0 AS wait_minutes, e.key AS engine_key, "
+            "e.name AS engine_name, (SELECT r.id FROM studio.runs r JOIN studio.projects p ON p.id = r.project_id WHERE p.workspace_id = e.workspace_id "
+            "AND p.engine_key = e.key AND NOT r.is_demo ORDER BY r.created_at <= t.started_at DESC, "
+            "abs(extract(epoch FROM t.started_at - r.created_at)), r.id LIMIT 1) AS run_id "
+            "FROM studio.agent_turns t JOIN public.projects e ON e.id = t.project_id JOIN public.workspaces w ON w.id = t.workspace_id "
+            "WHERE w.key = %s ORDER BY t.started_at", [self.s.workspace]).fetchall()
+
+    @staticmethod
+    def _collected(cur, turns: list[dict]) -> list[dict]:
+        """구간을 대화별로 묶고 그 대화가 남긴 ThinkLayer 실행을 붙인다. 최근 것이 먼저다."""
+        runs = {r["id"]: r for r in cur.execute(
+            "SELECT r.id, r.goal, r.status, r.summary, r.next_step, r.task_ref, EXISTS (SELECT 1 FROM public.runs n WHERE n.continues_run_id = r.id) AS continued "
+            "FROM public.runs r WHERE r.id = ANY(%s)", [[n for t in turns for n in t["run_ids"]]])}
+        groups: dict[tuple, list[dict]] = defaultdict(list)
+        for t in turns:
+            groups[t["agent"], t["session_id"], t["run_id"]].append(t)
+        out = []
+        for (agent, session_id, run_id), ts in groups.items():
+            records, last = [runs[n] for t in ts for n in t["run_ids"]], ts[-1]
+            result, final = last["result"], records[-1] if records else None
+            if result == "limit" and final and final["continued"]:
+                result = "handed_off"
+            elif result == "done" and not final:
+                result = "unrecorded"
+            elif result != "running" and final and not final["continued"] and final["status"] in ("blocked", "failed"):
+                result = final["status"]
+            elif result == "done" and not final["continued"] and final["status"] in ("unverified", "running"):  # 대화가 끝났다고 작업이 끝난 것은 아니다
+                result = "unverified" if final["status"] == "unverified" else "open"
+            out.append({"agent": agent, "session_id": session_id, "run_id": run_id, "model": last["model"], "started_at": ts[0]["started_at"],
+                        "ended_at": last["ended_at"], "hours": hours(sum(seconds(t) for t in ts)), "turns": len(ts), "result": result, "records": records})
+        return sorted(out, key=lambda x: x["ended_at"], reverse=True)
+
+    def _screens(self, cur, engine_key: str | None) -> list[dict]:
+        """화면을 바꾼 기록. 바꾸기 전 화면을 주지 않았으면 같은 화면과 크기의 직전 결과를 쓴다."""
+        if not engine_key:
+            return []
+        rows = cur.execute(
+            "SELECT e.id, e.title, e.detail, e.actor, e.created_at, e.data->>'screen' AS screen, coalesce(e.data->>'size', '') AS size, "
+            "e.data ? 'before' AS has_before, b.id AS before, a.id AS after FROM public.events e JOIN public.projects p ON p.id = e.project_id "
+            "JOIN public.workspaces w ON w.id = p.workspace_id LEFT JOIN studio.screens b ON b.event_id = e.id AND b.side = 'before' "
+            "LEFT JOIN studio.screens a ON a.event_id = e.id AND a.side = 'after' WHERE w.key = %s AND p.key = %s AND e.kind = 'ui_change' "
+            "ORDER BY e.id", [self.s.workspace, engine_key]).fetchall()
+        latest: dict[tuple, int] = {}
+        for r in rows:
+            if not r.pop("has_before"):
+                r["before"] = latest.get((r["screen"], r["size"]))
+            if r["after"]:
+                latest[r["screen"], r["size"]] = r["after"]
+        return rows[::-1][:50]
+
     def _week(self, cur) -> Week:
         return Week(self._all(cur, "availability"))
 
@@ -107,6 +160,9 @@ class Report:
             return by
         entries, sessions, costs, touches, holds, tasks = map(
             rows, ("time_entries", "sessions", "costs", "interventions", "holds", "tasks"))
+        for t in self._turns(cur):
+            if t["run_id"] in ids:
+                sessions[t["run_id"]].append(t)
         checks = {r["run_id"]: r for r in cur.execute(
             "SELECT t.run_id, count(*) AS total, count(*) FILTER (WHERE l.result = 'pass') AS passed FROM studio.tests t "
             "LEFT JOIN LATERAL (SELECT result FROM studio.test_results WHERE test_id = t.id ORDER BY id DESC LIMIT 1) l ON true "
@@ -199,14 +255,17 @@ class Report:
     def session(self) -> dict:
         with self.s.tx() as cur:
             return {"settings": self.s.settings(cur), "timer": self.s.timer(cur), "now": datetime.now(UTC),
-                    "inbox_count": len(self.s.inbox()), "has_demo": bool(cur.execute("SELECT 1 FROM studio.projects WHERE is_demo LIMIT 1").fetchone())}
+                    "inbox_count": len(self.s.inbox()), "engine_projects": cur.execute(
+                        "SELECT p.key, p.name FROM public.projects p JOIN public.workspaces w ON w.id = p.workspace_id WHERE w.key = %s ORDER BY p.name",
+                        [self.s.workspace]).fetchall(),
+                    "has_demo": bool(cur.execute("SELECT 1 FROM studio.projects WHERE is_demo LIMIT 1").fetchone())}
 
     def _runs(self, cur, show: str = "real") -> list[dict]:
         where = {"real": "NOT r.is_demo", "internal": "NOT r.is_demo AND p.kind = 'internal'",
                  "simulation": "NOT r.is_demo AND p.kind = 'simulation'", "demo": "r.is_demo", "any": "true"}.get(show)
         if not where:
             raise StoreError("INVALID", "필터가 올바르지 않습니다.")
-        return cur.execute(f"SELECT r.*, p.title AS project_title, p.goal, p.kind FROM studio.runs r JOIN studio.projects p "
+        return cur.execute(f"SELECT r.*, p.title AS project_title, p.goal, p.kind, p.engine_key FROM studio.runs r JOIN studio.projects p "
                            f"ON p.id = r.project_id WHERE {where} ORDER BY r.id DESC").fetchall()
 
     def projects(self, show: str) -> list[dict]:
@@ -255,6 +314,7 @@ class Report:
                     "SELECT 1 FROM studio.sim_events WHERE run_id = %s AND fired_at IS NULL AND key LIKE '%%reply:%%'", [rid]).fetchone()),
                 "messages": rows("messages"), "requirements": rows("requirements"), "baselines": rows("baselines", order="version DESC"),
                 "changes": rows("changes"), "tasks": rows("tasks"), "sessions": rows("sessions", order="started_at DESC"),
+                "collected": self._collected(cur, [t for t in self._turns(cur) if t["run_id"] == rid]), "screens": self._screens(cur, run["engine_key"]),
                 "interventions": [{**i, "work": week.is_work(i["happened_at"])} for i in rows("interventions", order="happened_at DESC")],
                 "decisions": rows("decisions", order="id DESC"), "costs": rows("costs", order="incurred_on DESC, id DESC"),
                 "tests": [{**t, "results": results[t["id"]]} for t in tests],
@@ -281,6 +341,7 @@ class Report:
         if not start_day:
             raise StoreError("INVALID", "기간이 올바르지 않습니다.")
         with self.s.tx() as cur:
+            self.s.post_fixed(cur)
             week, settings = self._week(cur), self.s.settings(cur)
             runs = self._runs(cur, show)
             ids = {r["id"] for r in runs}
@@ -288,13 +349,14 @@ class Report:
             demo = show == "demo"
             entries = [e for e in self._all(cur, "time_entries") if e["is_demo"] == demo and (e["run_id"] in ids or (e["run_id"] is None and show in ("real", "demo")))]
             sessions = [x for x in self._all(cur, "sessions") if x["run_id"] in ids]
+            turns = [t for t in self._turns(cur) if t["run_id"] in ids or (t["run_id"] is None and show == "real")]
             costs = [c for c in self._all(cur, "costs") if c["run_id"] in ids or (c["run_id"] is None and show == "real")]
             days = []
             for i in range((today - start_day).days + 1):
                 d = start_day + timedelta(days=i)
                 a, b = local(d), local(d + timedelta(days=1))
                 days.append({"date": d, "direct": hours(sum(seconds(e, a, b) for e in entries)),
-                             "agent": hours(sum(self._agent_seconds(x, a, b) for x in sessions)),
+                             "agent": hours(sum(self._agent_seconds(x, a, b) for x in [*sessions, *turns])),
                              "cost": sum(c["amount_krw"] or 0 for c in costs if c["incurred_on"] == d)})
             since = local(start_day)
             in_period = [c for c in costs if start_day <= c["incurred_on"] <= today]
@@ -316,8 +378,11 @@ class Report:
                 "WHERE x.result = 'fail' AND NOT EXISTS (SELECT 1 FROM studio.test_results n WHERE n.test_id = x.test_id AND n.id > x.id) AND t.run_id = ANY(%s) AND r.status <> ALL(%s) ORDER BY x.id DESC", [list(ids), list(CLOSED)]).fetchall()
             inbox = [x for x in self.s.inbox(demo) if (x["type"] == "proposal" and show == "real") or (x["type"] != "proposal" and (
                 x["run_id"] if x["type"] == "change" else x["id"]) in ids)]
-            nights = [{**x, "project_id": by_id[x["run_id"]]["project_id"], "project_title": by_id[x["run_id"]]["project_title"]} for x in sessions
-                      if x["ended_at"] > local(today) - timedelta(hours=2) and x["started_at"] < local(today, 9 * 60)]
+            def night(x):
+                return x["ended_at"] > local(today) - timedelta(hours=2) and x["started_at"] < local(today, 9 * 60)
+            nights = [{**x, "project_id": by_id[x["run_id"]]["project_id"], "project_title": by_id[x["run_id"]]["project_title"]}
+                      for x in [*filter(night, sessions), *self._collected(cur, [t for t in turns if t["run_id"] and night(t)])]]
+            unlinked = {t["engine_key"]: t["engine_name"] for t in turns if t["run_id"] is None}
             return {
                 "days": days, "direct_hours": round(sum(d["direct"] for d in days), 2), "agent_hours": round(sum(d["agent"] for d in days), 2),
                 "saved_hours": round(sum(savings), 2) if savings else None, "saved_count": len(savings),
@@ -330,7 +395,7 @@ class Report:
                 "budget_krw": settings["budget_krw"], "virtual": self._virtual(cur, runs, settings, week) if show in ("simulation", "demo") else None,
                 "projects": [{**self._brief(r), **{k: m[r["id"]][k] for k in ("direct_hours", "risks", "blocked", "checks_passed", "checks_total")}} for r in active],
                 "inbox": inbox, "today": self._day(week, today), "tasks": [t for t in tasks if t["status"] != "blocked"], "blocked": [t for t in tasks if t["status"] == "blocked"],
-                "failures": fails, "nights": nights,
+                "failures": fails, "nights": nights, "unlinked": [{"key": k, "name": v} for k, v in unlinked.items()],
             }
 
     @staticmethod
@@ -396,12 +461,14 @@ class Report:
     def analytics(self, month: str, show: str) -> dict:
         a, b = month_range(month)
         with self.s.tx() as cur:
+            self.s.post_fixed(cur)
             week, settings = self._week(cur), self.s.settings(cur)
             runs = self._runs(cur, show)
             ids, m = {r["id"] for r in runs}, self.metrics(cur, runs, week)
             demo = show == "demo"
             entries = [e for e in self._all(cur, "time_entries") if e["is_demo"] == demo and (e["run_id"] in ids or (e["run_id"] is None and show in ("real", "demo")))]
             sessions = [x for x in self._all(cur, "sessions") if x["run_id"] in ids]
+            sessions += [t for t in self._turns(cur) if t["run_id"] in ids or (t["run_id"] is None and show == "real")]
             costs = [c for c in self._all(cur, "costs") if (c["run_id"] in ids or (c["run_id"] is None and show == "real"))
                      and a.date() <= c["incurred_on"] < b.date()]
             weeks, cats, x = [], defaultdict(float), a
@@ -423,6 +490,35 @@ class Report:
                 "runs": [{**self._brief(r), **{k: m[r["id"]][k] for k in ("direct_hours", "hourly_krw", "cost_actual", "cost_estimate", "cost_unknown", "cost_count",
                                                                            "interventions", "work_minutes")}, "retro": r["retro"]} for r in ended],
             }
+
+    def _ledger(self, cur, start: date, end: date) -> list[dict]:
+        self.s.post_fixed(cur)
+        return cur.execute("SELECT c.*, p.id AS project_id, p.title AS project_title FROM studio.costs c LEFT JOIN studio.runs r ON r.id = c.run_id "
+                           "LEFT JOIN studio.projects p ON p.id = r.project_id WHERE c.incurred_on >= %s AND c.incurred_on < %s AND NOT coalesce(r.is_demo, false) "
+                           "ORDER BY c.incurred_on DESC, c.id DESC", [start, end]).fetchall()
+
+    def ledger(self, month: str) -> dict:
+        """한 달의 비용 명세와 등록한 월 고정비"""
+        a, b = (x.date() for x in month_range(month))
+        with self.s.tx() as cur:
+            year = self._ledger(cur, a.replace(month=1), a.replace(year=a.year + 1, month=1))
+            return {"month": month, "entries": [c for c in year if a <= c["incurred_on"] < b], "year_total": sum(c["amount_krw"] or 0 for c in year),
+                    "fixed": cur.execute("SELECT * FROM studio.fixed_costs ORDER BY end_month IS NOT NULL, pay_day, id").fetchall(),
+                    "budget_krw": self.s.settings(cur)["budget_krw"]}
+
+    def ledger_csv(self, year: int) -> str:
+        if not 2000 <= year <= 2999:
+            raise StoreError("INVALID", "연도가 올바르지 않습니다.")
+        with self.s.tx() as cur:
+            rows = self._ledger(cur, date(year, 1, 1), date(year + 1, 1, 1))[::-1]
+        kind = {"subscription": "구독", "metered": "사용량 과금", "infra": "인프라", "other": "기타"}
+        receipt = {"unknown": "미확인", "tax_invoice": "세금계산서", "card": "카드 전표", "cash": "현금영수증", "foreign": "해외 영수증", "none": "없음"}
+        cols = {"날짜": lambda c: c["incurred_on"], "내용": lambda c: c["note"], "거래처": lambda c: c["vendor"], "종류": lambda c: kind[c["category"]],
+                "고정비": lambda c: "예" if c["fixed_id"] else "", "프로젝트": lambda c: c["project_title"] or "공통",
+                "금액(원)": lambda c: "미확인" if c["amount_krw"] is None else c["amount_krw"], "그중 부가세(원)": lambda c: "미확인" if c["vat_krw"] is None else c["vat_krw"],
+                "금액 근거": lambda c: "실제" if c["basis"] == "actual" else "추정", "증빙": lambda c: receipt[c["receipt"]], "증빙 위치": lambda c: c["evidence"],
+                "통화": lambda c: c["currency"], "원래 금액": lambda c: "" if c["amount_original"] is None else float(c["amount_original"])}
+        return to_csv([{k: f(c) for k, f in cols.items()} for c in rows], list(cols))
 
     def benchmark(self, ids: list[int]) -> dict:
         """첫 번째 실행을 대조군으로 둔다."""

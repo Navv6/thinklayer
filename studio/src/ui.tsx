@@ -108,7 +108,7 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
 }
 
 export interface FieldDef {
-  name: string; label: string; type?: 'text' | 'textarea' | 'number' | 'select' | 'date' | 'datetime-local' | 'check' | 'url'
+  name: string; label: string; type?: 'text' | 'textarea' | 'number' | 'select' | 'date' | 'month' | 'datetime-local' | 'check' | 'url'
   options?: Record<string, string> | [string, string][]; required?: boolean; hint?: string; value?: string | number | boolean | null; min?: number; step?: string; full?: boolean
 }
 export function Field({ f }: { f: FieldDef }) {
@@ -131,7 +131,7 @@ export function read(form: HTMLFormElement, fields: FieldDef[]): Values {
   const d = new FormData(form)
   return Object.fromEntries(fields.map((f) => {
     const v = String(d.get(f.name) ?? '')
-    return [f.name, f.type === 'check' ? d.has(f.name) : f.type === 'number' ? (v === '' ? null : Number(v)) : ['date', 'datetime-local'].includes(f.type ?? '') || (f.type === 'select' && !v) ? v || null : v]
+    return [f.name, f.type === 'check' ? d.has(f.name) : f.type === 'number' ? (v === '' ? null : Number(v)) : ['date', 'month', 'datetime-local'].includes(f.type ?? '') || (f.type === 'select' && !v) ? v || null : v]
   }))
 }
 

@@ -1,0 +1,42 @@
+import { expect, test } from '@playwright/test'
+
+// 이름순으로 studio.spec.ts보다 먼저 온다. 뒤 시험에 영향을 주지 않게 만든 비용을 지운다
+test('월 고정비를 등록하면 명세서에 자동으로 남고, 수정하고 내려받고 지울 수 있다', async ({ page }) => {
+  await page.goto('/')
+  await page.getByRole('navigation', { name: '주 메뉴' }).first().getByRole('link', { name: '비용' }).click()
+  await page.getByRole('button', { name: '등록' }).click()
+  const box = page.getByRole('dialog')
+  await box.getByLabel('이름').fill('가상 AI 구독')
+  await box.getByLabel('거래처').fill('가상 회사')
+  await box.getByLabel('월 금액(원)').fill('30000')
+  await box.getByLabel('결제일').fill('1')
+  await box.getByLabel('달러 결제처럼').check()
+  await box.getByRole('button', { name: '저장' }).click()
+  const row = page.getByRole('row').filter({ hasText: '가상 AI 구독' })
+  await expect(row).toContainText('30,000원추정')
+  await expect(row).toContainText('미확인')
+  await expect(page.getByText('매달 30,000원.')).toBeVisible()
+
+  await row.getByRole('button', { name: '수정' }).click()
+  await box.getByLabel('근거').selectOption('actual')
+  await box.getByLabel('금액(원)', { exact: false }).first().fill('31234')
+  await box.getByLabel('증빙', { exact: true }).selectOption('foreign')
+  await box.getByRole('button', { name: '저장' }).click()
+  await expect(row).toContainText('해외 영수증')
+  await expect(row).toContainText('31,234원')
+  await expect(page.getByText('모두 확인함')).toBeVisible()
+  const csv = await (await page.request.get(await page.getByRole('link', { name: /년 CSV/ }).getAttribute('href') ?? '')).text()
+  expect(csv).toContain('가상 AI 구독,가상 회사,구독,예,공통,31234')
+  await page.screenshot({ path: 'test-results/costs-1440.png', fullPage: true })
+
+  await page.setViewportSize({ width: 360, height: 780 })
+  await page.goto('/more')
+  await page.getByRole('navigation', { name: '더보기' }).getByRole('link', { name: '비용' }).click()
+  await expect(row).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true)
+  await page.screenshot({ path: 'test-results/costs-360.png', fullPage: true })
+
+  await page.getByRole('button', { name: '가상 AI 구독 삭제' }).click()
+  await box.getByRole('button', { name: '삭제', exact: true }).click()
+  await expect(row).toHaveCount(0)
+})

@@ -8,6 +8,7 @@ import re
 import secrets
 import threading
 import time
+from contextlib import asynccontextmanager
 from datetime import date
 from importlib.resources import files
 from urllib.parse import quote, urlsplit
@@ -22,6 +23,7 @@ from starlette.routing import Route
 
 from ..store import StoreError
 from . import backup, core, demo, proposals, trace
+from .collect import Collector
 from .core import KINDS, Studio, jsonable
 from .report import Report
 
@@ -255,6 +257,7 @@ def create_app(studio: Studio, key: str, remote_host: str | None = None) -> Star
     api("/api/runs/{id:int}/hold", "POST")(lambda r, b: studio.hold(pid(r), b["kind"], bool(b["on"])))
     api("/api/runs/{id:int}/artifacts", "POST")(lambda r, b: studio.add_artifact(pid(r), core.Artifact(**b)))
     api("/api/artifacts/{id:int}")(lambda r, b: (lambda a: download(a["content"], a["name"]))(studio.artifact(pid(r))))
+    api("/api/screens/{id:int}")(lambda r, b: (lambda x: Response(bytes(x["image"]), media_type=x["mime"]))(studio.screen(pid(r))))
     api("/api/tests/{id:int}/results", "POST")(lambda r, b: studio.add_result(pid(r), core.TestResult(**b)))
     api("/api/changes/{id:int}/decision", "POST")(lambda r, b: studio.decide_change(pid(r), **b))
     api("/api/proposals/decision", "POST")(lambda r, b: studio.decide_proposal(**b))
@@ -263,6 +266,11 @@ def create_app(studio: Studio, key: str, remote_host: str | None = None) -> Star
         if editable:
             api(f"/api/{kind}/{{id:int}}", "PATCH")(lambda r, b, k=kind: studio.update(k, pid(r), b))
 
+    api("/api/costs")(lambda r, b: report.ledger(r.query_params["month"]))
+    api("/api/costs.csv")(lambda r, b: download(report.ledger_csv(int(r.query_params["year"])), f"비용명세서-{int(r.query_params['year'])}.csv"))
+    api("/api/fixed-costs", "POST")(lambda r, b: studio.save_fixed(core.FixedCost(**b)))
+    api("/api/fixed-costs/{id:int}", "PUT")(lambda r, b: studio.save_fixed(core.FixedCost(**b), pid(r)))
+    api("/api/fixed-costs/{id:int}", "DELETE")(lambda r, b: studio.delete_fixed(pid(r)))
     api("/api/costs", "POST")(lambda r, b: studio.common_cost(core.Cost(**b)))
     # 시간
     api("/api/time/start", "POST")(lambda r, b: studio.start_timer(b.get("run_id"), b["category"], b.get("note", "")))
@@ -320,7 +328,13 @@ def create_app(studio: Studio, key: str, remote_host: str | None = None) -> Star
             return FileResponse(root / "index.html", headers={"cache-control": "no-cache"})
         return PlainTextResponse("화면이 아직 빌드되지 않았습니다. studio/ 폴더에서 'npm ci && npm run build'를 실행하세요.", 503)
     routes.append(Route("/{path:path}", page))
-    app = Starlette(routes=routes)
+
+    @asynccontextmanager
+    async def lifespan(_):
+        stop = Collector(studio).start()
+        yield
+        stop()
+    app = Starlette(routes=routes, lifespan=lifespan)
     app.add_middleware(Guard, key=key, remote_host=remote_host, phones=phones)
     return app
 

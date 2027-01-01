@@ -3,9 +3,10 @@ import { AlertTriangle, ArrowRight, Check, Download, X } from 'lucide-react'
 import { useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { type ApiError, send } from '../api'
-import { CATEGORY, clock, CLOSED, COST, day, dayTime, fromLocal, hrs, RESULT, signedHrs, TASK, toLocal, TOUCH, won, ymd } from '../format'
+import { CATEGORY, clock, CLOSED, COST, day, dayTime, fromLocal, hrs, RECEIPT, RESULT, signedHrs, TASK, toLocal, TOUCH, won, ymd } from '../format'
 import type { Cost, Detail, Grade, Requirement, Task, TimeEntry } from '../types'
 import { Act, Chip, Dialog, Empty, FormButton, Panel, patch, post, useToast, type FieldDef, type Values } from '../ui'
+import { Activity, LinkEngine } from './Activity'
 import { ChangeDecision } from './Decide'
 
 type P = { d: Detail }
@@ -104,11 +105,11 @@ export function BuildTab({ d }: P) {
   const m = d.metrics
   return (
     <div className="cols2">
-      <div className="stack c8"><Panel title="에이전트 실행" aside={!d.readonly && <FormButton className="btn small" label="실행 기록" title="에이전트 실행 기록" fields={() => [
+      <div className="stack c8">{d.run.kind === 'internal' && !d.run.is_demo && <Panel title="자동으로 모은 실행" aside={<LinkEngine d={d} />}><Activity d={d} /></Panel>}<Panel title="직접 적은 실행" aside={!d.readonly && <FormButton className="btn small" label="실행 기록" title="에이전트 실행 기록" fields={() => [
         { name: 'agent', label: '에이전트', required: true, value: 'Claude Code' }, { name: 'result', label: '결과', type: 'select', options: RESULT }, { name: 'started_at', label: '시작', type: 'datetime-local', required: true, value: recentHour() }, { name: 'ended_at', label: '종료', type: 'datetime-local', required: true, value: toLocal(new Date().toISOString()) },
         { name: 'wait_minutes', label: '입력 대기(분)', type: 'number', value: 0, required: true, step: '1' }, { name: 'reference', label: '브랜치나 커밋' }, { name: 'note', label: '한 일', type: 'textarea' }, { name: 'checkpoint', label: '이어서 할 지점', type: 'textarea' }]}
         onSubmit={(v) => send('POST', `${base}/sessions`, { ...v, started_at: fromLocal(String(v.started_at)), ended_at: fromLocal(String(v.ended_at)) })} />}>
-        <p className="sub">Orca에서 자동으로 가져오는 기능은 아직 없어 직접 적습니다. 터미널 원문과 인증 정보는 넣지 마세요.</p>
+        <p className="sub">ThinkLayer에 기록하지 않는 도구로 한 일만 적습니다. 같은 일을 두 번 적으면 시간이 더해집니다.</p>
         {d.sessions.length ? <div className="list">{d.sessions.map((s) => <div key={s.id}><span className="grow"><b>{s.agent}</b><small>{dayTime(s.started_at)}~{clock(s.ended_at)}{s.wait_minutes > 0 && `, 대기 ${s.wait_minutes}분`}{s.reference && `, ${s.reference}`}</small>{s.note && <span className="sub">{s.note}</span>}{s.checkpoint && <small>이어서: {s.checkpoint}</small>}</span><Chip tone={s.result === 'done' ? 'ok' : s.result === 'handed_off' ? 'info' : 'warn'} icon={s.result === 'done' ? <Check size={13} /> : s.result === 'handed_off' ? <ArrowRight size={13} /> : <AlertTriangle size={13} />}>{RESULT[s.result]}</Chip></div>)}</div> : <Empty>기록한 실행이 없습니다.</Empty>}</Panel></div>
       <div className="stack c4"><Panel title="사람 개입" aside={!(d.readonly && !CLOSED.includes(d.run.status)) && !d.run.is_demo && <FormButton className="btn small" label="기록" title="사람 개입 기록" fields={() => [{ name: 'kind', label: '종류', type: 'select', options: TOUCH }, { name: 'happened_at', label: '시각', type: 'datetime-local', required: true, value: toLocal(new Date().toISOString()) }, { name: 'minutes', label: '걸린 시간(분)', type: 'number', required: true, value: 2, step: '1' }, { name: 'note', label: '내용', full: true }]}
         onSubmit={(v) => send('POST', `${base}/interventions`, { ...v, happened_at: fromLocal(String(v.happened_at)) })} />}>
@@ -202,7 +203,8 @@ function CsvUpload({ path }: { path: string }) {
 export const costFields = (c?: Cost): FieldDef[] => [
   { name: 'category', label: '종류', type: 'select', options: COST, value: c?.category ?? 'metered' }, { name: 'basis', label: '근거', type: 'select', options: { actual: '실제 청구', estimate: '추정' }, value: c?.basis }, { name: 'incurred_on', label: '날짜', type: 'date', required: true, value: c?.incurred_on ?? ymd() },
   { name: 'amount_krw', label: '금액(원)', type: 'number', step: '1', value: c?.amount_krw, hint: '모르면 비워 두세요. 0원으로 계산하지 않습니다.' }, { name: 'currency', label: '원래 통화', value: c?.currency ?? 'KRW', required: true }, { name: 'amount_original', label: '원래 금액', type: 'number', value: c?.amount_original },
-  { name: 'fx_rate', label: '적용 환율', type: 'number', value: c?.fx_rate }, { name: 'fx_date', label: '환율 날짜', type: 'date', value: c?.fx_date }, { name: 'evidence', label: '증빙', full: true, value: c?.evidence }, { name: 'note', label: '메모', full: true, value: c?.note },
+  { name: 'fx_rate', label: '적용 환율', type: 'number', value: c?.fx_rate }, { name: 'fx_date', label: '환율 날짜', type: 'date', value: c?.fx_date }, { name: 'vendor', label: '거래처', value: c?.vendor }, { name: 'vat_krw', label: '그중 부가세(원)', type: 'number', step: '1', value: c?.vat_krw, hint: '증빙에 적힌 금액. 모르면 비워 두세요.' },
+  { name: 'receipt', label: '증빙', type: 'select', options: RECEIPT, value: c?.receipt }, { name: 'evidence', label: '증빙 위치', value: c?.evidence, hint: '파일 이름이나 주소' }, { name: 'note', label: '내용', full: true, value: c?.note },
 ]
 const timeBody = (v: Values, run_id: number) => ({ ...v, run_id, started_at: fromLocal(String(v.started_at)), ended_at: fromLocal(String(v.ended_at)) })
 

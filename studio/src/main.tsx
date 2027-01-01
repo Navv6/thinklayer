@@ -5,6 +5,7 @@ import { BrowserRouter, Link, Route, Routes } from 'react-router'
 import Analytics from './pages/Analytics'
 import Benchmarks from './pages/Benchmarks'
 import Calendar from './pages/Calendar'
+import Costs from './pages/Costs'
 import Home from './pages/Home'
 import InboxPage from './pages/Inbox'
 import NewProject from './pages/NewProject'
@@ -32,6 +33,7 @@ createRoot(document.getElementById('root')!).render(
       <Route path="lab/new" element={<Suspense><LabNew /></Suspense>} />
       <Route path="benchmarks" element={<Benchmarks />} />
       <Route path="analytics" element={<Analytics />} />
+      <Route path="costs" element={<Costs />} />
       <Route path="settings" element={<Settings />} />
       <Route path="more" element={<More />} />
       <Route path="*" element={<Empty action={<Link className="btn" to="/">홈으로</Link>}>없는 화면입니다.</Empty>} />

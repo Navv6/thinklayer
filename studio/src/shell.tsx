@@ -1,4 +1,4 @@
-import { BarChart3, CalendarDays, FlaskConical, Folder, House, Inbox, MoreHorizontal, Play, Plus, Search, Settings as Gear, Square } from 'lucide-react'
+import { BarChart3, CalendarDays, FlaskConical, Folder, House, Inbox, MoreHorizontal, Play, Plus, Receipt, Search, Settings as Gear, Square } from 'lucide-react'
 import { createContext, useContext, useEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router'
 import { api, refresh, send, useApi } from './api'
@@ -70,7 +70,7 @@ function Finder() {
 }
 
 const MENU = [
-  { to: '/', icon: House, name: '홈' }, { to: '/projects', icon: Folder, name: '프로젝트' }, { to: '/inbox', icon: Inbox, name: '받은 요청' }, { to: '/calendar', icon: CalendarDays, name: '일정' }, { to: '/analytics', icon: BarChart3, name: '분석' },
+  { to: '/', icon: House, name: '홈' }, { to: '/projects', icon: Folder, name: '프로젝트' }, { to: '/inbox', icon: Inbox, name: '받은 요청' }, { to: '/calendar', icon: CalendarDays, name: '일정' }, { to: '/analytics', icon: BarChart3, name: '분석' }, { to: '/costs', icon: Receipt, name: '비용' },
 ]
 
 /** 휴대폰에서 처음 열었을 때 PC에 뜬 번호를 넣는다. 키를 붙인 링크로 여는 이 컴퓨터에는 보이지 않는다. */
@@ -115,6 +115,7 @@ export function More() {
   return (
     <><h1>더보기</h1><nav className="panel list" aria-label="더보기">
       <NavLink to="/analytics"><BarChart3 size={20} />분석</NavLink>
+      <NavLink to="/costs"><Receipt size={20} />비용</NavLink>
       {settings.simulation_enabled && <NavLink to="/lab"><FlaskConical size={20} />모의 외주</NavLink>}
       <NavLink to="/settings"><Gear size={20} />설정</NavLink>
     </nav></>

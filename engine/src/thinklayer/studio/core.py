@@ -5,6 +5,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, timedelta
 from typing import Any, Literal
+from zoneinfo import ZoneInfo
 
 import psycopg
 from psycopg.rows import dict_row
@@ -85,6 +86,9 @@ class Decision(In):
     requirement_id: int | None = None
 
 
+Receipt = Literal["unknown", "tax_invoice", "card", "cash", "foreign", "none"]
+
+
 class Cost(In):
     category: Literal["subscription", "metered", "infra", "other"]
     basis: Literal["actual", "estimate"]
@@ -95,6 +99,23 @@ class Cost(In):
     fx_date: date | None = None
     incurred_on: date
     evidence: str = ""
+    note: str = ""
+    vendor: str = ""
+    receipt: Receipt = "unknown"
+    vat_krw: int | None = Won
+
+
+class FixedCost(In):
+    name: str = Text
+    vendor: str = ""
+    category: Literal["subscription", "infra", "other"]
+    amount_krw: int = Field(ge=0, le=10**12)
+    varies: bool = False
+    pay_day: int = Field(ge=1, le=31)
+    start_month: date
+    end_month: date | None = None
+    receipt: Receipt = "unknown"
+    vat_krw: int | None = Won
     note: str = ""
 
 
@@ -161,6 +182,7 @@ class NewProject(In):
 class ProjectPatch(In):
     title: str | None = Field(None, min_length=1, max_length=20_000)
     goal: str | None = None
+    engine_key: str | None = None  # 연결한 ThinkLayer 프로젝트
 
 
 class RunPatch(In):
@@ -334,6 +356,9 @@ class Studio:
             v["goal"] = v["goal"] or ""
         with self.tx() as cur:
             old = self._project(cur, project_id)
+            if v.get("engine_key") and (old["kind"] != "internal" or not cur.execute(
+                    "SELECT 1 FROM public.projects WHERE workspace_id = %s AND key = %s", [old["workspace_id"], v["engine_key"]]).fetchone()):
+                raise StoreError("NOT_FOUND", "일반 프로젝트를 이 작업 공간의 ThinkLayer 프로젝트에만 연결할 수 있습니다.")
             v = {k: x for k, x in v.items() if x != old[k]}
             if v:
                 self._update(cur, "projects", project_id, v)
@@ -579,6 +604,65 @@ class Studio:
             self.audit(cur, None, "costs", row["id"], "create", body.note)
             return row
 
+    # --- 월 고정비 ---
+
+    def post_fixed(self, cur) -> None:
+        """결제일이 지난 달마다 비용을 한 번 기록한다. 31일이 없는 달은 말일에 낸 것으로 본다."""
+        today = datetime.now(ZoneInfo(DEFAULTS["timezone"])).date()
+        cur.execute(
+            "INSERT INTO studio.costs (run_id, category, basis, amount_krw, incurred_on, note, vendor, receipt, vat_krw, fixed_id, month) "
+            "SELECT NULL, f.category, CASE WHEN f.varies THEN 'estimate' ELSE 'actual' END, f.amount_krw, d.due, f.name, f.vendor, f.receipt, f.vat_krw, f.id, g.m::date "
+            "FROM studio.fixed_costs f CROSS JOIN LATERAL generate_series(f.start_month::timestamp, least(%s::date, f.end_month)::timestamp, '1 month') g(m) "
+            "CROSS JOIN LATERAL (SELECT least(g.m::date + f.pay_day - 1, (g.m + interval '1 month - 1 day')::date) AS due) d "
+            "WHERE d.due <= %s ON CONFLICT (fixed_id, month) DO NOTHING", [today, today])
+
+    def save_fixed(self, body: FixedCost, fixed_id: int | None = None) -> dict:
+        """금액을 바꾸면 이번 달부터 적용한다. 지난달 기록과 직접 고친 기록은 그대로 둔다."""
+        v = redact(body.model_dump())
+        for k in ("start_month", "end_month"):
+            v[k] = v[k] and v[k].replace(day=1)
+        with self.tx() as cur:
+            if fixed_id is None:
+                row = self._insert(cur, "fixed_costs", v)
+                self.audit(cur, None, "fixed_costs", row["id"], "create", body.name, after=v)
+            else:
+                self.post_fixed(cur)
+                old = self._fixed(cur, fixed_id)
+                if v["start_month"] != old["start_month"]:
+                    raise StoreError("INVALID", "시작한 달은 바꿀 수 없습니다. 잘못 등록했다면 삭제하고 다시 등록하세요.")
+                row = self._update(cur, "fixed_costs", fixed_id, v)
+                month = datetime.now(ZoneInfo(DEFAULTS["timezone"])).date().replace(day=1)
+                cur.execute("UPDATE studio.costs SET category = %s, basis = %s, amount_krw = %s, note = %s, vendor = %s, receipt = %s, vat_krw = %s "
+                            "WHERE fixed_id = %s AND month = %s AND (amount_krw, basis, note, vendor, receipt) = (%s, %s, %s, %s, %s) AND vat_krw IS NOT DISTINCT FROM %s",
+                            [v["category"], self._basis(v), v["amount_krw"], v["name"], v["vendor"], v["receipt"], v["vat_krw"], fixed_id, month,
+                             old["amount_krw"], self._basis(old), old["name"], old["vendor"], old["receipt"], old["vat_krw"]])
+                if v["end_month"]:
+                    cur.execute("DELETE FROM studio.costs WHERE fixed_id = %s AND month > %s", [fixed_id, v["end_month"]])
+                diff = [k for k in v if v[k] != old[k]]
+                self.audit(cur, None, "fixed_costs", fixed_id, "update", body.name, {k: old[k] for k in diff}, {k: v[k] for k in diff})
+            self.post_fixed(cur)
+            return row
+
+    def delete_fixed(self, fixed_id: int) -> dict:
+        """잘못 등록한 고정비를 지운다. 자동으로 남긴 기록도 함께 지운다."""
+        with self.tx() as cur:
+            old = self._fixed(cur, fixed_id)
+            n = cur.execute("SELECT count(*) AS n FROM studio.costs WHERE fixed_id = %s", [fixed_id]).fetchone()["n"]
+            cur.execute("DELETE FROM studio.fixed_costs WHERE id = %s", [fixed_id])
+            self.audit(cur, None, "fixed_costs", fixed_id, "delete", old["name"], before={**old, "costs": n})
+            return {"costs": n}
+
+    @staticmethod
+    def _basis(fixed: dict) -> str:
+        return "estimate" if fixed["varies"] else "actual"
+
+    @staticmethod
+    def _fixed(cur, fixed_id: int) -> dict:
+        row = cur.execute("SELECT * FROM studio.fixed_costs WHERE id = %s FOR UPDATE", [fixed_id]).fetchone()
+        if not row:
+            raise StoreError("NOT_FOUND", "월 고정비가 없습니다.")
+        return row
+
     def update(self, kind: str, row_id: int, changes: dict) -> dict:
         model, table, can = KINDS[kind]
         if not can:
@@ -587,7 +671,8 @@ class Studio:
             old = cur.execute(f"SELECT * FROM studio.{table} WHERE id = %s", [row_id]).fetchone()
             if not old:
                 raise StoreError("NOT_FOUND", "기록이 없습니다.")
-            self.editable(cur, old["run_id"], closed_ok=kind in AFTER_CLOSE)
+            if old["run_id"] is not None:  # 공통 비용은 프로젝트에 속하지 않는다
+                self.editable(cur, old["run_id"], closed_ok=kind in AFTER_CLOSE)
             if kind == "tasks":
                 old = cur.execute("SELECT * FROM studio.tasks WHERE id=%s FOR UPDATE", [row_id]).fetchone()
                 trace = cur.execute("SELECT action FROM studio.audit_log WHERE entity='orca_attempt' AND entity_id=%s "
@@ -596,7 +681,8 @@ class Studio:
                     raise StoreError("CONFLICT", "연결된 실행을 먼저 정산하세요.")
             merged = model.model_validate({**{k: old[k] for k in model.model_fields}, **changes})
             v = redact(merged.model_dump())
-            self._own(cur, old["run_id"], v)
+            if old["run_id"] is not None:
+                self._own(cur, old["run_id"], v)
             if kind == "requirements":
                 v["revision"] = old["revision"] + 1
             row = self._update(cur, table, row_id, v)
@@ -633,6 +719,14 @@ class Studio:
             return row
 
     # --- 변경 요청 ---
+
+    def screen(self, screen_id: int) -> dict:
+        with self.tx() as cur:
+            row = cur.execute("SELECT c.mime, c.image FROM studio.screens c JOIN public.workspaces w ON w.id = c.workspace_id "
+                              "WHERE c.id = %s AND w.key = %s", [screen_id, self.workspace]).fetchone()
+            if not row:
+                raise StoreError("NOT_FOUND", "화면이 없습니다.")
+            return row
 
     def decide_change(self, change_id: int, decision: str, revision: int, reason: str = "", delta_krw: int | None = None,
                       delta_hours: float | None = None, delta_days: int | None = None) -> dict:

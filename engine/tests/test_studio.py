@@ -607,3 +607,59 @@ def test_home_lists_only_tasks_that_need_attention(api):
     for title, due in (("지난 일", today - timedelta(days=1)), ("오늘 일", today), ("나중 일", today + timedelta(days=3)), ("기한 없음", None)):
         api.post(f"/runs/{ref['run_id']}/tasks", {"title": title, "due_date": due and due.isoformat()})
     assert [t["title"] for t in api.get("/home")["tasks"]] == ["지난 일", "오늘 일"]
+
+
+def fixed(**kw):
+    return {"name": "가상 구독", "vendor": "가상 회사", "category": "subscription", "amount_krw": 20_000, "pay_day": 1, "start_month": "2026-01-01", **kw}
+
+
+def test_fixed_costs_post_once_a_month(api):
+    today = datetime.now(SEOUL).date()
+    month, months = f"{today:%Y-%m}", (today.year - 2026) * 12 + today.month
+    row = api.post("/fixed-costs", fixed(pay_day=31))
+    with ThreadPoolExecutor(4) as pool:
+        list(pool.map(lambda _: api.get("/home"), range(4)))
+    with api.studio.tx() as cur:
+        due = [r["incurred_on"] for r in cur.execute("SELECT incurred_on FROM studio.costs ORDER BY incurred_on").fetchall()]
+    assert due[:2] == [date(2026, 1, 31), date(2026, 2, 28)] and len(due) in (months - 1, months)
+    assert api("DELETE", f"/fixed-costs/{row['id']}", {})["costs"] == len(due)
+    assert api.get(f"/costs?month={month}")["entries"] == []
+
+    # 금액을 바꾸면 이번 달부터다. 지난달과 직접 고친 기록은 그대로 둔다
+    row = api.post("/fixed-costs", fixed(varies=True))
+    past = api.get("/costs?month=2026-03")["entries"][0]
+    assert (past["amount_krw"], past["basis"], past["incurred_on"]) == (20_000, "estimate", "2026-03-01")
+    assert api.get("/home")["month_cost"] == 20_000
+    url = f"/fixed-costs/{row['id']}"
+    api("PUT", url, fixed(varies=True, amount_krw=30_000))
+    assert api.get("/costs?month=2026-03")["entries"][0]["amount_krw"] == 20_000
+    now = api.get(f"/costs?month={month}")["entries"][0]
+    assert now["amount_krw"] == 30_000
+    api.patch(f"/costs/{now['id']}", {"amount_krw": 31_234, "basis": "actual", "receipt": "foreign", "vat_krw": 0})
+    api("PUT", url, fixed(varies=True, amount_krw=40_000))
+    assert api.get(f"/costs?month={month}")["entries"][0]["amount_krw"] == 31_234
+
+    # 해지하면 마지막 달까지만 남는다
+    api("PUT", url, fixed(varies=True, amount_krw=40_000, end_month="2026-03-01"))
+    assert api.get("/costs?month=2026-04")["entries"] == [] and len(api.get("/costs?month=2026-03")["entries"]) == 1
+    api("PUT", url, fixed(start_month="2026-02-01"), 422)
+    api.post("/fixed-costs", fixed(pay_day=32), 422)
+    api.post("/fixed-costs", fixed(vat_krw=20_001), 422)
+
+
+def test_cost_ledger_csv_and_old_backup(api):
+    ref = internal(api)
+    api.post(f"/runs/{ref['run_id']}/costs", {"category": "metered", "basis": "actual", "amount_krw": None, "incurred_on": "2026-05-02", "note": "=1+1"})
+    common = api.post("/costs", {"category": "other", "basis": "actual", "amount_krw": 11_000, "vat_krw": 1_000, "receipt": "card", "vendor": "가상 상점", "incurred_on": "2026-05-03", "note": "책상"})
+    assert api.patch(f"/costs/{common['id']}", {"note": "의자"})["note"] == "의자"
+    api.post("/fixed-costs", fixed(start_month="2026-06-01", end_month="2026-06-01"))
+    rows = list(csv.DictReader(io.StringIO(api.get("/costs.csv?year=2026").lstrip("\ufeff"))))
+    assert [(r["내용"], r["프로젝트"], r["금액(원)"], r["그중 부가세(원)"], r["증빙"], r["고정비"]) for r in rows] == [
+        ("'=1+1", "내부 도구", "미확인", "미확인", "미확인", ""), ("의자", "공통", "11000", "1000", "카드 전표", ""), ("가상 구독", "공통", "20000", "미확인", "미확인", "예")]
+    doc = api.get("/backup")
+    api.post("/restore", doc)
+    assert api.get("/costs?month=2026-06")["year_total"] == 31_000
+    del doc["tables"]["fixed_costs"]
+    doc["tables"]["costs"] = [{k: v for k, v in c.items() if k not in ("vendor", "receipt", "vat_krw", "fixed_id", "month")} for c in doc["tables"]["costs"]]
+    api.post("/restore", doc)
+    assert api.get("/costs?month=2026-06")["fixed"] == []

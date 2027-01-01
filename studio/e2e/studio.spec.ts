@@ -173,7 +173,7 @@ test('휴대폰 360px에서 넘치지 않고 변경 요청을 처리한다', asy
   await call(page.request, 'POST', `/runs/${r.run_id}/advance`, { from_day: 0, from_event: d.event_no })
   await call(page.request, 'POST', '/demo')
   const tabs = ['overview', 'requirements', 'chat', 'plan', 'develop', 'decisions', 'tests', 'delivery', 'profit', 'retro'].map((t) => `/projects/${r.project_id}?run=${r.run_id}&tab=${t}`)
-  for (const path of ['/', '/?show=demo&period=30d', '/inbox', '/calendar', '/projects', '/projects?show=demo&view=board', '/projects/new', '/lab', '/lab/new', '/benchmarks', '/analytics?show=demo', '/settings', '/more', ...tabs]) {
+  for (const path of ['/', '/?show=demo&period=30d', '/inbox', '/calendar', '/projects', '/projects?show=demo&view=board', '/projects/new', '/lab', '/lab/new', '/benchmarks', '/analytics?show=demo', '/costs', '/settings', '/more', ...tabs]) {
     await page.goto(path)
     await page.waitForLoadState('networkidle')
     expect(await page.evaluate(() => document.documentElement.scrollWidth), path).toBeLessThanOrEqual(360)
